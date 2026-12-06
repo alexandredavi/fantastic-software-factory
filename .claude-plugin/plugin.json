@@ -1,6 +1,6 @@
 {
   "name": "fsf",
-  "version": "0.8.2",
+  "version": "0.9.0",
   "description": "Fantastic Software Factory: fábrica de produto e desenvolvimento conduzida por IA: discovery, PRD, backlog, design system, protótipo, spec, dev, testes, review, deploy e release — com gates humanos via Pull Request e o Mr. Whiz, o piloto automático no GitHub Actions.",
   "author": { "name": "Alexandre Zanelatto" },
   "license": "MIT",

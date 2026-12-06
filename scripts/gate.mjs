@@ -9,6 +9,10 @@
 // No gate de spec, o corpo traz também a verificação determinística (spec-check.mjs), para ajudar a pessoa a
 // decidir; numa revisão de PR já aberto, ela vai como comentário. Nada é aprovado sozinho.
 //
+// No gate de protótipo, o corpo traz a seção "Ver no preview": as rotas e os estados da seção Design da spec, com o
+// endereço previsto do preview do branch quando dá para calcular sem adivinhar. O workflow fsf-preview do produto
+// comenta a URL real do deploy quando ele termina (templates/app/fsf/preview-links.mjs, o mesmo código).
+//
 // Sempre imprime JSON. Sem git ou sem GitHub, não falha: diz o que ficou salvo e o que falta.
 
 import { existsSync, readFileSync, writeFileSync, mkdtempSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
@@ -17,6 +21,8 @@ import { dirname, join, resolve } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { git, gh, defaultBranch, parseArgs, list, print } from "./lib.mjs";
 import { checkSpecs, secaoVerificacao } from "./spec-check.mjs";
+import { vercelStatus } from "./deploy-status.mjs";
+import { extrairRotas, secaoPreview, projetoDoPainel, aliasDoBranch, nomeDoProduto } from "../templates/app/fsf/preview-links.mjs";
 
 // Verificação determinística da etapa, para ajudar a pessoa a decidir o merge (não aprova nada sozinha).
 // Hoje só a spec tem; as outras etapas estão em docs/revisao-assistida.md.
@@ -31,6 +37,21 @@ export function verificarEtapa(cwd, stage, paths) {
     reprovados: r.specs.flatMap((s) => s.checks.filter((c) => !c.ok).map((c) => `${s.path}: ${c.titulo} (${c.detalhe})`)),
     secao: secaoVerificacao(r),
   };
+}
+
+// Seção "Ver no preview" do PR de protótipo. Na abertura do PR o deploy ainda não existe: o endereço é o alias do
+// branch, calculado com o escopo e o projeto da Vercel lidos do deploy da main (commit status "Vercel"); sem deploy na
+// main ou com um branch fora da regra segura, as rotas vão sem link e o comentário do fsf-preview traz os links.
+export function previewDoGate(cwd, { stage, branch, paths, baseBranch, painelDaMain = (ref) => vercelStatus(cwd, ref)?.inspect } = {}) {
+  if (stage !== "prototipo") return null;
+  const specs = paths
+    .map((p) => p.replace(/\\/g, "/"))
+    .filter((p) => /^docs\/specs\/[^/]+\.md$/.test(p) && existsSync(join(cwd, p)))
+    .map((caminho) => ({ caminho, ...extrairRotas(readFileSync(join(cwd, caminho), "utf8")) }));
+  let painel = null;
+  try { painel = projetoDoPainel(baseBranch ? painelDaMain(baseBranch) : null); } catch { painel = null; }
+  const base = painel ? aliasDoBranch({ ...painel, branch }) : null;
+  return secaoPreview({ base, origem: base ? "previsto" : null, specs, produto: nomeDoProduto(cwd) });
 }
 
 // De onde nasce o branch do gate: o padrão local, ou origin/<padrão> quando o local está atrás dele.
@@ -76,9 +97,9 @@ function readTree(cwd, rel) {
   return readdirSync(abs).flatMap((name) => readTree(cwd, `${rel.replace(/\/$/, "")}/${name}`));
 }
 
-// Corpo do PR: resumo (da skill) + verificação automática (quando a etapa tem) + checklist da etapa
+// Corpo do PR: resumo (da skill) + links do preview (protótipo) + verificação automática (quando a etapa tem) + checklist da etapa
 // (templates/gates/<etapa>.md) + marcador.
-export function buildBody({ cwd = ".", stage, stories = [], summary, bodyFile, closes = [], verificacao }) {
+export function buildBody({ cwd = ".", stage, stories = [], summary, bodyFile, closes = [], verificacao, preview }) {
   const parts = [];
   // "Closes #n" fecha a issue no merge e liga o PR à story (o status mostra a story em review).
   if (closes.length) parts.push(closes.map((n) => `Closes #${n}`).join("\n"));
@@ -87,6 +108,7 @@ export function buildBody({ cwd = ".", stage, stories = [], summary, bodyFile, c
     parts.push(`## Gate: ${stage}\n\nO merge deste PR é a aprovação humana desta etapa da fábrica.`);
     if (summary) parts.push(`### Resumo\n\n${String(summary).trim()}`);
   }
+  if (preview) parts.push(preview.trim());
   if (verificacao) parts.push(verificacao.trim());
   if (!bodyFile) {
     const checklist = join(TEMPLATES, `${stage}.md`);
@@ -211,7 +233,8 @@ export function openGate(opts) {
     return { ...base, opened: true, existed: true, committed, baseBranch, url: prs[0].url };
   }
 
-  const body = buildBody({ cwd, stage, stories, summary: opts.summary, bodyFile: opts["body-file"], closes: closes.map(Number), verificacao: verif?.secao });
+  const preview = previewDoGate(cwd, { stage, branch, paths, baseBranch });
+  const body = buildBody({ cwd, stage, stories, summary: opts.summary, bodyFile: opts["body-file"], closes: closes.map(Number), verificacao: verif?.secao, preview });
   const bodyFile = join(mkdtempSync(join(tmpdir(), "fsf-pr-")), "body.md");
   writeFileSync(bodyFile, body);
   const pr = gh(cwd, "pr", "create", "--base", baseBranch, "--head", branch, "--title", title, "--body-file", bodyFile);

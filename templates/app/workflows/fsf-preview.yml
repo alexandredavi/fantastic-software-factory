@@ -1,0 +1,43 @@
+name: fsf-preview
+
+# Links do preview da Vercel no PR de protótipo (v1).
+# Quando o deploy de preview de um PR de protótipo termina, comenta no PR uma URL clicável para cada rota e cada
+# estado (?estado=…) da seção Design da spec (tabelas "Como ver cada critério" e "Estados"). Um push novo atualiza o
+# mesmo comentário. O PR é reconhecido pelo marcador <!-- fsf:gate stage=prototipo … --> que o gate.mjs escreve.
+#
+# Gatilhos: a integração da Vercel com o GitHub reporta o deploy como commit status "Vercel" e comenta a URL no PR,
+# sem criar GitHub Deployments; o deployment_status cobre os projetos em que ela cria Deployments.
+# Roda sempre o script da branch padrão (scripts/fsf/preview-links.mjs), nunca código do PR: do PR só lê a spec,
+# como texto. Permissões: ler o repo e comentar no PR.
+
+on:
+  status:
+  deployment_status:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+# status e deployment_status do mesmo commit não comentam duas vezes: o segundo espera e atualiza o comentário.
+concurrency:
+  group: fsf-preview-${{ github.event.sha || github.event.deployment.sha }}
+  cancel-in-progress: false
+
+jobs:
+  links:
+    if: >-
+      (github.event_name == 'status' && github.event.state == 'success' && startsWith(github.event.context, 'Vercel'))
+      || (github.event_name == 'deployment_status' && github.event.deployment_status.state == 'success'
+          && startsWith(github.event.deployment.environment, 'Preview'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: scripts/fsf
+      - name: Comentar os links do preview no PR de protótipo
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/fsf/preview-links.mjs

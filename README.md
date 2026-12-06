@@ -26,7 +26,7 @@ Os comandos ficam sob o namespace do plugin: `/fsf:status`, `/fsf:discovery` etc
 | `/fsf:prd` | Visão e escopo do MVP | `docs/product/prd.md` |
 | `/fsf:backlog` | Épicos e stories com critérios em Gherkin, no GitHub Projects | Issues + `docs/specs/` |
 | `/fsf:design-system` | Identidade, tokens oklch claro/escuro, contraste WCAG verificado, vitrine `/design` | `globals.css` + `docs/design/` |
-| `/fsf:prototipo` | Telas navegáveis com o DS, PR com preview | Código + preview |
+| `/fsf:prototipo` | Telas navegáveis com o DS, PR com um link do preview da Vercel para cada rota e cada estado (`?estado=`) da spec; o workflow `fsf-preview` comenta a URL real quando o deploy termina | Código + preview + `.github/workflows/fsf-preview.yml` |
 | `/fsf:spec` | Seção Técnica: modelo de dados, regras, contratos, troca dos mocks, plano de testes por AC; registra os padrões de código novos. Com o Mr. Whiz, roda no Actions depois do merge do protótipo (sem perguntas: as escolhas vão marcadas para "Decisões e riscos"); o merge do PR da spec é sempre seu | `docs/specs/<issue>-<slug>.md` + `docs/arquitetura.md` |
 | `/fsf:dev` | Implementa a Técnica: schema + migração, regras com testes de unidade, server actions, mocks → dados reais | PR `Closes #<issue>` |
 | `/fsf:testes` | Cada AC em Gherkin vira um teste Playwright com o ID no título; a rastreabilidade do CI exige todos | `e2e/<issue>-<slug>.spec.ts` |

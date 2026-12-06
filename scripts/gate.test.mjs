@@ -412,3 +412,22 @@ test("caminho removido: revisar o gate a partir da main mantém a remoção e n�
   assert.equal(sh(dir, "show", "--name-status", "--format=", "HEAD").split("\n").sort().join(","), `D\t${velho},M\t${novo}`);
   assert.equal(sh(dir, "stash", "list"), "");
 });
+
+// Links do preview no PR de protótipo (alexandredavi/lida#39): o revisor abria o preview montando a URL na mão.
+test("gate de protótipo: o PR já abre com Ver no preview, um link por rota e estado da spec no alias do branch", () => {
+  const { dir, log } = productRepo();
+  const spec = "docs/specs/12-aceitar-convite.md";
+  mkdirSync(join(dir, "docs/specs"), { recursive: true });
+  writeFileSync(join(dir, spec), "## Design\n\n### Estados\n| Estado | URL |\n|---|---|\n| Convite expirado | `convite/k7Qm2Rv9?estado=expirado` |\n");
+  process.env.FSF_FAKE_GH_API = JSON.stringify({
+    "repos/{owner}/{repo}/commits/main/status": { statuses: [{ context: "Vercel", state: "success", target_url: "https://vercel.com/alexandredavi/lida/8wjP" }] },
+  });
+  try {
+    const r = openGate({ cwd: dir, stage: "prototipo", branch: "design/12-aceitar-convite", title: "chore(prototipo): #12 x", paths: spec, stories: "12", summary: "Rota /convite" });
+    assert.equal(r.opened, true, r.error ?? r.reason);
+  } finally { delete process.env.FSF_FAKE_GH_API; }
+  const body = corpoDoPr(log);
+  assert.match(body, /### Ver no preview/);
+  assert.ok(body.includes("[`/convite/k7Qm2Rv9?estado=expirado`](https://lida-git-design-12-aceitar-convite-alexandredavi.vercel.app/convite/k7Qm2Rv9?estado=expirado)"));
+  assert.match(body, /proteção da Vercel/);
+});

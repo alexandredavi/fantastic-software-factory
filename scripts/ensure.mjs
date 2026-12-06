@@ -6,6 +6,7 @@
 // node ensure.mjs deploy → migração no build da Vercel (scripts/fsf/migrate.mjs) + docs/deploy.md
 // node ensure.mjs release → release-please (workflow, config e manifest com a versão do package.json)
 // node ensure.mjs whiz → Mr. Whiz (workflow fsf-whiz + gates e CI que o disparam)
+// node ensure.mjs preview → links do preview da Vercel no PR de protótipo (workflow fsf-preview + scripts/fsf/preview-links.mjs)
 //   [--cwd repo] [--skip-install]
 //
 // Nunca sobrescreve arquivo existente.
@@ -29,6 +30,7 @@ export const PACKAGES = {
   deploy: { deps: [], dev: [] },
   release: { deps: [], dev: [] },
   whiz: { deps: [], dev: [] },
+  preview: { deps: [], dev: [] },
 };
 
 const FILES = {
@@ -55,6 +57,7 @@ const FILES = {
     ["release-please-config.json", "release-please-config.json"],
   ],
   whiz: [],
+  preview: [["fsf/preview-links.mjs", "scripts/fsf/preview-links.mjs"]],
 };
 const NEXT_CONFIGS = ["next.config.ts", "next.config.mjs", "next.config.js"];
 const RESET_ROUTE = ["api-e2e-reset/route.ts", "src/app/api/e2e/reset/route.ts"];
@@ -65,9 +68,10 @@ const SCRIPTS = {
   deploy: {},
   release: {},
   whiz: {},
+  preview: {},
 };
 
-const GITIGNORE = { db: [".fsf/"], tests: ["test-results/", "playwright-report/", "blob-report/"], deploy: [], release: [], whiz: [".fsf/"] };
+const GITIGNORE = { db: [".fsf/"], tests: ["test-results/", "playwright-report/", "blob-report/"], deploy: [], release: [], whiz: [".fsf/"], preview: [] };
 
 const MIGRATE = "node scripts/fsf/migrate.mjs";
 /** O build passa a migrar antes do next build (a migração só roda na Vercel com FSF_MIGRATE=1). */
@@ -119,7 +123,7 @@ function versaoDoCabecalho(texto) {
 
 export function ensure(feature, opts = {}) {
   const cwd = resolve(opts.cwd ?? process.cwd());
-  if (!FILES[feature]) return { ok: false, error: `Camada desconhecida: ${feature}. Use db, tests, deploy, release ou whiz.` };
+  if (!FILES[feature]) return { ok: false, error: `Camada desconhecida: ${feature}. Use db, tests, deploy, release, whiz ou preview.` };
   const pkgPath = join(cwd, "package.json");
   if (!existsSync(pkgPath)) return { ok: false, error: "Sem package.json: rode /fsf:setup antes." };
 
@@ -171,6 +175,16 @@ export function ensure(feature, opts = {}) {
   if (feature === "whiz") {
     install(".github/workflows/fsf-gates.yml", "fsf-gates.yml");
     install(".github/workflows/fsf-whiz.yml", "fsf-whiz.yml");
+  }
+  if (feature === "preview") {
+    install(".github/workflows/fsf-preview.yml", "fsf-preview.yml");
+    // O script não é sobrescrito (copy), mas uma versão mais velha que a do plugin ganha o caminho de atualização.
+    const rel = "scripts/fsf/preview-links.mjs";
+    const noProduto = existsSync(join(cwd, rel)) && !changed.includes(rel) ? versaoDoCabecalho(readFileSync(join(cwd, rel), "utf8")) : null;
+    const doPlugin = versaoDoCabecalho(readFileSync(join(T, "fsf/preview-links.mjs"), "utf8"));
+    if (noProduto != null && doPlugin != null && noProduto < doPlugin) {
+      notes.push(`O ${rel} do produto é a v${noProduto}; este plugin traz a v${doPlugin}. Não sobrescrevi: copie templates/app/fsf/preview-links.mjs do plugin por cima dele e abra um PR só com ele.`);
+    }
   }
 
   const gi = join(cwd, ".gitignore");

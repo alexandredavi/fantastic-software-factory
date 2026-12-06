@@ -2,7 +2,7 @@
 name: prototipo
 description: Etapa de protótipo da fábrica. Para uma ou mais stories do backlog, constrói telas navegáveis no próprio app (Next.js + componentes e tokens do Design System), com dados mock e os estados vazio/carregando/erro, mapeia cada critério de aceite para onde ele aparece, faz a autocrítica visual com capturas de tela contra o guia anti-genérico, preenche a seção Design da spec e abre o PR de gate (o merge aplica design:approved). Use quando a pessoa disser "/fsf:prototipo", "prototipar a story #N", "fazer as telas", ou quando o /fsf:status indicar esta etapa.
 argument-hint: "[número(s) da(s) story(ies) — padrão: a próxima do backlog]"
-allowed-tools: Bash(node ${CLAUDE_PLUGIN_ROOT}/scripts/sync.mjs *) Bash(node ${CLAUDE_PLUGIN_ROOT}/scripts/status.mjs *) Bash(node ${CLAUDE_PLUGIN_ROOT}/scripts/gate.mjs *) Bash(npm run *) Bash(npx shadcn@4.23.1 add *) Bash(npx shadcn@4.23.1 view *) Bash(npx shadcn@4.23.1 search *) Bash(npx shadcn@4.23.1 info *) PowerShell(node ${CLAUDE_PLUGIN_ROOT}/scripts/sync.mjs *) PowerShell(node ${CLAUDE_PLUGIN_ROOT}/scripts/status.mjs *) PowerShell(node ${CLAUDE_PLUGIN_ROOT}/scripts/gate.mjs *) PowerShell(npm run *) PowerShell(npx shadcn@4.23.1 add *) PowerShell(npx shadcn@4.23.1 view *) PowerShell(npx shadcn@4.23.1 search *) PowerShell(npx shadcn@4.23.1 info *) Bash(git rm *) PowerShell(git rm *) Bash(node ${CLAUDE_PLUGIN_ROOT}/scripts/capturas.mjs *) PowerShell(node ${CLAUDE_PLUGIN_ROOT}/scripts/capturas.mjs *) Read Write Edit Glob Grep AskUserQuestion Bash(node ${CLAUDE_PLUGIN_ROOT}/scripts/diario.mjs *) PowerShell(node ${CLAUDE_PLUGIN_ROOT}/scripts/diario.mjs *) ToolSearch mcp__ccd_pr__get_status mcp__ccd_pr__bind_pr mcp__ccd_pr__unbind_pr mcp__ccd_pr__set_monitor Bash(git rev-parse HEAD) PowerShell(git rev-parse HEAD) Bash(npm ci) PowerShell(npm ci) Bash(npx playwright install chromium) PowerShell(npx playwright install chromium) Bash(CI=1 npm run test:e2e)
+allowed-tools: Bash(node ${CLAUDE_PLUGIN_ROOT}/scripts/sync.mjs *) Bash(node ${CLAUDE_PLUGIN_ROOT}/scripts/status.mjs *) Bash(node ${CLAUDE_PLUGIN_ROOT}/scripts/gate.mjs *) Bash(node ${CLAUDE_PLUGIN_ROOT}/scripts/ensure.mjs preview) PowerShell(node ${CLAUDE_PLUGIN_ROOT}/scripts/ensure.mjs preview) Bash(npm run *) Bash(npx shadcn@4.23.1 add *) Bash(npx shadcn@4.23.1 view *) Bash(npx shadcn@4.23.1 search *) Bash(npx shadcn@4.23.1 info *) PowerShell(node ${CLAUDE_PLUGIN_ROOT}/scripts/sync.mjs *) PowerShell(node ${CLAUDE_PLUGIN_ROOT}/scripts/status.mjs *) PowerShell(node ${CLAUDE_PLUGIN_ROOT}/scripts/gate.mjs *) PowerShell(npm run *) PowerShell(npx shadcn@4.23.1 add *) PowerShell(npx shadcn@4.23.1 view *) PowerShell(npx shadcn@4.23.1 search *) PowerShell(npx shadcn@4.23.1 info *) Bash(git rm *) PowerShell(git rm *) Bash(node ${CLAUDE_PLUGIN_ROOT}/scripts/capturas.mjs *) PowerShell(node ${CLAUDE_PLUGIN_ROOT}/scripts/capturas.mjs *) Read Write Edit Glob Grep AskUserQuestion Bash(node ${CLAUDE_PLUGIN_ROOT}/scripts/diario.mjs *) PowerShell(node ${CLAUDE_PLUGIN_ROOT}/scripts/diario.mjs *) ToolSearch mcp__ccd_pr__get_status mcp__ccd_pr__bind_pr mcp__ccd_pr__unbind_pr mcp__ccd_pr__set_monitor Bash(git rev-parse HEAD) PowerShell(git rev-parse HEAD) Bash(npm ci) PowerShell(npm ci) Bash(npx playwright install chromium) PowerShell(npx playwright install chromium) Bash(CI=1 npm run test:e2e)
 ---
 
 # /fsf:prototipo
@@ -189,9 +189,19 @@ Releia o mapa: todo `AC-<n>.<k>` da seção Produto tem uma linha em "Como ver c
 
 ## 7. Abrir o gate
 
+Primeiro, garanta o workflow que comenta no PR os links do preview da Vercel (cria só o que falta e nunca sobrescreve):
+
 ```
-node ${CLAUDE_PLUGIN_ROOT}/scripts/gate.mjs --stage prototipo --branch design/<n>-<slug> --stories <n>[,<m>] --title "chore(prototipo): #<n> <título da story>" --paths src,<caminho da spec>,package.json,package-lock.json,components.json --summary "<resumo sem aspas duplas, crases nem $: rotas, quantos ACs cobertos, estados e a autocrítica visual>"
+node ${CLAUDE_PLUGIN_ROOT}/scripts/ensure.mjs preview
 ```
+
+Leia o JSON: `notes` com versão desatualizada → repasse na resposta final, sem mexer no arquivo. Depois, abra o gate:
+
+```
+node ${CLAUDE_PLUGIN_ROOT}/scripts/gate.mjs --stage prototipo --branch design/<n>-<slug> --stories <n>[,<m>] --title "chore(prototipo): #<n> <título da story>" --paths src,<caminho da spec>,package.json,package-lock.json,components.json,.github/workflows/fsf-preview.yml,scripts/fsf/preview-links.mjs --summary "<resumo sem aspas duplas, crases nem $: rotas, quantos ACs cobertos, estados e a autocrítica visual>"
+```
+
+O corpo do PR ganha a seção **Ver no preview**, montada das tabelas "Como ver cada critério" e "Estados" da spec: por isso cada rota vai entre crases, com `?estado=` quando for um estado. Quando o deploy da Vercel termina, o workflow `fsf-preview` comenta no PR o link de cada rota na URL real do preview. Ele só roda depois de estar na branch padrão: no primeiro PR de protótipo que o traz, valem os links da seção do corpo. O workflow e o script vão no `--paths`; se nada mudou neles, o gate não os inclui no commit.
 
 `package.json`, `package-lock.json` e `components.json` vão sempre: um `npx shadcn add` pode instalar dependências, e sem elas o `npm ci` do CI e da Vercel quebra. Se nada mudou neles, o gate não os inclui no commit. Com várias stories, use a primeira no nome do branch e todas em `--stories`. Leia o JSON: `opened: true` → link. `opened: false` → `reason`. `ok: false` → `error`.
 
@@ -206,7 +216,7 @@ Responda curto:
 - Rotas criadas e o mapa `AC → onde ver`
 - Links de estado (`?estado=vazio` etc.)
 - Autocrítica visual: o que foi achado e mudado
-- Link do PR e: "Abra o **preview** do PR (o comentário da Vercel aparece em 1 a 2 minutos) ou rode `npm run dev`. **Revise e mergeie. O merge é o gate**, e a story recebe `design:approved`. Depois, rode `/fsf:spec`." Com o Mr. Whiz instalado (`whizSpec: true` no status), troque a última frase por: "Depois do merge, o Mr. Whiz escreve a spec no GitHub Actions e dá o parecer no PR dela; o merge da spec é seu."
+- Link do PR e: "Abra as telas pelos links da seção **Ver no preview** do PR (o comentário do `fsf-preview` confirma a URL quando o deploy da Vercel termina, em 1 a 2 minutos) ou rode `npm run dev`. O preview pede o login na sua conta da Vercel e, nas telas de dentro do app, o login no produto. **Revise e mergeie. O merge é o gate**, e a story recebe `design:approved`. Depois, rode `/fsf:spec`." Com o Mr. Whiz instalado (`whizSpec: true` no status), troque a última frase por: "Depois do merge, o Mr. Whiz escreve a spec no GitHub Actions e dá o parecer no PR dela; o merge da spec é seu."
 
 Não rode a próxima etapa.
 

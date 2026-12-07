@@ -736,3 +736,38 @@ No `lida`, o protótipo da #13 ([lida#44](https://github.com/alexandredavi/lida/
 **`capturas.mjs`:** nada muda. Ele sobe o `next start` com o ambiente da máquina (sem `VERCEL_ENV=production`), então o modo vale e as rotas internas com `?estado=` saem sem login, como o Lida confirmou.
 
 **Produtos já montados:** o `ensure preview` avisa que o `scripts/fsf/preview-links.mjs` é a v1 (o corpo do PR, montado pelo plugin, já sai com o aviso novo); o `/fsf:prototipo` acrescenta o modo quando acha login sem `src/lib/prototipo.ts`.
+
+## 2026-12-07 — O /fsf:deploy antes do primeiro dev com banco
+
+No `lida`, o `/fsf:dev` da primeira story com login (#10) precisou de banco em produção. O banco foi criado pelo *Storage* da Vercel (integração Vercel-Managed), e o `/fsf:deploy` nunca rodou: o build era só `next build` e as migrações de produção eram aplicadas à mão (`npm run db:migrate`). Depois de 9 PRs com preview, o projeto do Neon Free chegou a 10 branches (o principal mais 9 `preview/*`) e todo preview novo passou a falhar sem log de build. A estratégia certa (Neon-Managed com limpeza automática, entrada de 2026-11-28) já estava no `/fsf:deploy`; o que faltou foi algo que obrigasse a rodá-lo antes. Versão 0.11.0.
+
+| Problema | Evidência | Correção | Prova |
+|---|---|---|---|
+| Nada mandava rodar o `/fsf:deploy`: o `status.mjs` não sabia dele e apontava direto o `/fsf:dev` | lida: story #10 em dev sem `docs/deploy.md` nem `scripts/fsf/migrate.mjs` | `status.mjs`: `artifacts.deploy` (`docs/deploy.md` ou `scripts/fsf/migrate.mjs` no branch padrão, PR `chore/deploy`). Quando alguma story chega a `ready-for-dev`, `in-review` ou `done`, ou alguma spec a `status: dev`/`done`, sem o deploy, o `next` é `/fsf:deploy` (ou o merge do PR dele), com o motivo no `reason`. Vem antes do dev, do review e da espera pelo Mr. Whiz; o `/fsf:testes` de um PR sem teste de aceite continua antes, porque o `/fsf:review` lê esse `next` | `status.test.mjs`, testes "Lida: …" |
+| O dev criava o banco por conta própria quando a story pedia | lida #10: banco pelo *Storage* da Vercel | `skills/dev`: story que cria schema ou depende de banco em produção, sem o deploy, para na pré-checagem (`Parei: … Rode /fsf:deploy antes do dev.`), nunca pelo *Storage* da Vercel, sem `DATABASE_URL` à mão e sem `db:migrate` em produção. No Mr. Whiz, a parada deixa o job vermelho com o motivo (0.8.2). `skills/whiz`: o disparo à mão não roda o dev de story com banco sem o deploy, e o fechamento avisa | `deploy-antes-do-dev.test.mjs` |
+| O texto do erro era outro e o painel não mostra o motivo | API da Vercel (`/v13/deployments/<id>`): `errorCode: BUILD_FAILED`, `errorMessage: "Resource provisioning failed"`, `integrations.status: error`; o runbook só citava "One or more integration resources failed to provision" e "Branch limit reached" | Diagnóstico do `templates/deploy.md` e passo 4 do `/fsf:deploy`: "Resource provisioning failed" como sintoma do limite e como ver o motivo com `vercel api /v13/deployments/<id-ou-url>`. No Git Bash do Windows, com `MSYS_NO_PATHCONV=1`, senão o `/v13/...` vira caminho do Windows | `deploy-antes-do-dev.test.mjs` |
+| Produto já em produção com o banco do *Storage* não tinha caminho de troca | lida em uso pelo time, com dados de produção | `templates/deploy.md`: seção "Produto que já usa o banco do Storage da Vercel" (projeto novo numa organização gerenciada pelo Neon, cópia por *Import data* ou `pg_dump`/`pg_restore` com o schema `drizzle` e a `__drizzle_migrations`, desconectar o recurso antigo sem apagar, integração e `FSF_MIGRATE=1`, redeploy da `main` e conferência). A janela é curta: o deploy que está no ar segue no banco antigo até o redeploy. O `/fsf:deploy` pergunta se é o caso quando `drizzle/` já tem migrações | `deploy-antes-do-dev.test.mjs` |
+
+**Limite:** o `status.mjs` não lê a seção Técnica, então cobra o deploy de toda story que chega ao dev, com banco ou sem; é o `/fsf:dev` que decide parar ou não. A troca no próprio Lida é da pessoa, nos painéis, e não está neste PR.
+
+**A troca no Lida, de verdade** (feita em outra sessão, com os painéis da pessoa), corrigiu o runbook em oito pontos:
+- o *Import* do Neon cria o projeto e importa num branch novo `import`, que precisa de *Set as default*; o `production` vazio ocupa uma vaga;
+- com a integração Neon-Managed já instalada para projetos específicos (de outro produto), o projeto novo da Vercel não aparece no Neon até entrar em *Manage Access* (a entrada do Neon sem "Billed via Vercel");
+- o *Connect* pelo console do Neon não tem a opção de Development: cria o `vercel-dev` e põe `DATABASE_URL`/`DATABASE_URL_UNPOOLED` em Development. O runbook mandava deixar desligado, o que nesse fluxo não existe; agora diz a verdade (uma vaga, aponta para o `vercel-dev`, nunca para a produção), e o comentário do `db/index.ts` também;
+- *Automatically delete obsolete Neon branches* já vem ligado em *Settings → Vercel → Branches*;
+- o banco antigo sai antes de ligar o novo, e dá para desconectar pela CLI (`vercel integration-resource disconnect <banco> <projeto> --yes`);
+- no primeiro preview, a integração cancela o build disparado e começa outro: "The deployment has been canceled" é esperado;
+- PR aberto antes do `/fsf:deploy` não migra no preview até atualizar o branch com a `main`;
+- a migração `0002` do Lida nunca tinha chegado à produção (era aplicada à mão) e entrou no primeiro redeploy com `FSF_MIGRATE=1`.
+
+Prova: `deploy-antes-do-dev.test.mjs`, os dois últimos testes.
+
+**Para não voltar a acontecer** (pedido depois da troca, com o aval do dono do produto):
+
+| Problema | Correção | Prova |
+|---|---|---|
+| Nada conferia se a pessoa seguiu o runbook: quem cria o banco pela aba *Storage* volta a ter branches de preview que nunca somem | `deploy-status.mjs` (`/fsf:deploy status` e o passo 4 da instalação): `storage`, lido com `vercel api /v1/storage/stores` (com `MSYS_NO_PATHCONV=1`). Um store com produto `neon` ligado ao projeto (pelo `.vercel/project.json`, o nome do `package.json` ou o do repo) é o banco "Billed via Vercel", e vira uma nota para trocar para a Neon-Managed. A Neon-Managed não aparece nessa lista (conferido no time do Lida: só os dois bancos do Storage, `neon-pink-school` já desconectado). Só leitura e só nomes; sem a CLI ou sem login, `checked: false` e uma nota, sem falhar | `deploy-status.test.mjs`, testes "Lida: …", com o formato real do store (sem os secrets) |
+| O limite de 10 branches só aparecia quando o preview já falhava | `status.mjs`: `neon` e `avisos` (só com o `/fsf:deploy` instalado). Com `PRS_ABERTOS_AVISO` = 10 − 2 (produção e `vercel-dev`) − 1 de folga = 7 PRs abertos do próprio repo, avisa; e lista os PRs fechados cujo branch ainda existe no GitHub, que seguram o `preview/*` para sempre. Só `gh` (PRs fechados e `repos/{owner}/{repo}/branches`), sem chave do Neon. É aviso, não muda o `next` | `status.test.mjs`, testes "Neon: …" |
+
+**Não feito:** a detecção do banco do Storage roda só no `/fsf:deploy`, não no `/fsf:status` nem no Mr. Whiz: chamar a CLI da Vercel em todo status deixaria o comando lento e dependente de um login que o GitHub Actions não tem. O formato de `projectsMetadata` com um projeto ligado não foi visto ao vivo (o banco do Lida já estava desconectado); a busca aceita `projectId`/`id` e `name`/`projectName`.
+

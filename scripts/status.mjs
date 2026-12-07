@@ -23,7 +23,22 @@ const ARTIFACTS = {
   prd: { path: "docs/product/prd.md", prPrefix: "docs/product/prd.md", gateBranch: "docs/prd" },
   backlog: { path: "docs/specs", prPrefix: "docs/specs/", gateBranch: "docs/backlog" },
   designSystem: { path: "docs/design/README.md", prPrefix: "docs/design/", gateBranch: "design/system" },
+  // /fsf:deploy: o runbook ou a migração no build. Não é uma etapa da sequência: o nextStep só cobra quando alguma
+  // story chega ao dev (ver precisaDoDeploy).
+  deploy: { path: "docs/deploy.md", prPrefix: "docs/deploy.md", gateBranch: "chore/deploy", alt: "scripts/fsf/migrate.mjs" },
 };
+
+// Limite de branches do Neon (plano gratuito: 10 por projeto). Um é a produção e outro, o vercel-dev, que o Connect
+// pelo console do Neon cria sozinho: sobram 8 para os previews, um por PR aberto (preview/<branch>). A integração só
+// apaga o branch de um PR que terminou no PRÓXIMO preview, e só se o branch do Git já não existe. Com 7 PRs abertos
+// resta uma vaga de folga para o PR seguinte e para um branch que ainda espera a limpeza: é a hora de avisar.
+export const NEON_BRANCHES_GRATIS = 10;
+export const NEON_BRANCHES_FIXOS = 2; // produção + vercel-dev
+export const PRS_ABERTOS_AVISO = NEON_BRANCHES_GRATIS - NEON_BRANCHES_FIXOS - 1; // 7
+
+// Estágios em que a story já tem (ou está para ter) código no produto, e status de spec já implementada.
+const STAGES_COM_CODIGO = ["ready-for-dev", "in-review", "done"];
+const SPECS_COM_CODIGO = ["dev", "done"];
 
 function run(cmd, args, cwd) {
   try {
@@ -119,7 +134,11 @@ function loadGh(cwd) {
   );
   // Variáveis do Actions (FSF_AUTOMERGE). Sem permissão para ler, fica vazio: o status só não sabe do merge automático.
   const variables = JSON.parse(run("gh", ["variable", "list", "--json", "name,value"], cwd) ?? "[]");
-  return { available: true, issues, prs, variables };
+  // Para o aviso de branches do Neon: PRs fechados e os branches que ainda existem no GitHub. null = não deu para ler.
+  const closedPrs = JSON.parse(run("gh", ["pr", "list", "--state", "closed", "--limit", "100", "--json", "number,headRefName,isCrossRepository"], cwd) ?? "null");
+  const branchesOut = run("gh", ["api", "repos/{owner}/{repo}/branches?per_page=100", "--paginate", "--jq", ".[].name"], cwd);
+  const branches = branchesOut === null ? null : branchesOut.split("\n").map((b) => b.trim()).filter(Boolean);
+  return { available: true, issues, prs, variables, closedPrs, branches };
 }
 
 const labelNames = (item) => (item.labels ?? []).map((l) => (typeof l === "string" ? l : l.name));
@@ -178,9 +197,9 @@ export function collect(cwd) {
   const prs = gh.available ? gh.prs : [];
 
   const artifacts = {};
-  for (const [key, { path, prPrefix, gateBranch }] of Object.entries(ARTIFACTS)) {
-    const merged = artifactState(cwd, def.ref, path);
-    const pr = merged ? null : pendingStagePr(prs, prPrefix);
+  for (const [key, { path, prPrefix, gateBranch, alt }] of Object.entries(ARTIFACTS)) {
+    const merged = artifactState(cwd, def.ref, path) || (alt ? artifactState(cwd, def.ref, alt) : false);
+    const pr = merged ? null : pendingStagePr(prs, prPrefix) ?? (alt ? pendingStagePr(prs, alt) : undefined);
     const localBranch = merged || pr ? null : pendingLocalBranch(cwd, def.ref, gateBranch, path);
     artifacts[key] = { path, merged, pendingPr: pr ? { number: pr.number, url: pr.url } : null, pendingBranch: localBranch };
   }
@@ -241,14 +260,50 @@ export function collect(cwd) {
     done: count("done"),
   };
 
+  const specs = listSpecs(cwd, def.ref);
+  const neon = gh.available && artifacts.deploy.merged ? neonBranches(prs, gh.closedPrs, gh.branches, def.name) : null;
   return {
     cwd, nome: nomeDoProduto(cwd), defaultBranch: def.name, comparedTo: def.ref, fetched: def.fetched,
-    github: gh.available ? "ok" : gh.reason, artifacts, summary, stories, specs: listSpecs(cwd, def.ref), whiz, automerge, whizSpec, rodandoNoWhiz,
-    next: nextStep(artifacts, stories, gh.available, def.name, { whiz: whiz && !rodandoNoWhiz, automerge, whizSpec: whizSpec && !rodandoNoWhiz }),
+    github: gh.available ? "ok" : gh.reason, artifacts, summary, stories, specs, whiz, automerge, whizSpec, rodandoNoWhiz,
+    neon, avisos: neon?.avisos ?? [],
+    next: nextStep(artifacts, stories, gh.available, def.name, { whiz: whiz && !rodandoNoWhiz, automerge, whizSpec: whizSpec && !rodandoNoWhiz, specs }),
   };
 }
 
-export function nextStep(artifacts, stories, ghAvailable, defaultName = "main", { whiz = false, automerge = false, whizSpec = false } = {}) {
+// Aviso (não bloqueia): os previews vão encher o plano gratuito do Neon? PRs de fork não ganham preview com banco.
+// Um PR fechado cujo branch ainda existe no GitHub segura o seu preview/* para sempre: a limpeza só apaga o branch do
+// Neon quando o branch do Git some.
+export function neonBranches(prs, closedPrs, branches, defaultName = "main") {
+  const doRepo = (pr) => !pr.isCrossRepository;
+  const abertos = prs.filter(doRepo);
+  const cabecasAbertas = new Set(abertos.map((p) => p.headRefName));
+  const vivos = branches ? new Set(branches) : null;
+  const vistos = new Set();
+  const orfaos = vivos && closedPrs
+    ? closedPrs.filter((p) => doRepo(p) && p.headRefName !== defaultName && vivos.has(p.headRefName) && !cabecasAbertas.has(p.headRefName) && !vistos.has(p.headRefName) && vistos.add(p.headRefName))
+      .map((p) => ({ pr: p.number, branch: p.headRefName }))
+    : null;
+  const avisos = [];
+  if (abertos.length >= PRS_ABERTOS_AVISO) {
+    avisos.push(`${abertos.length} PRs abertos: cada um tem um branch preview/* no Neon, e o plano gratuito tem ${NEON_BRANCHES_GRATIS} (${NEON_BRANCHES_FIXOS} ficam com a produção e o vercel-dev). Perto do limite, o próximo preview falha com "Resource provisioning failed". Mergeie ou feche PRs (apagando o branch) antes de abrir outros.`);
+  }
+  if (orfaos?.length) {
+    const lista = orfaos.slice(0, 10).map((o) => `#${o.pr} (${o.branch})`).join(", ");
+    avisos.push(`PRs fechados com o branch ainda no GitHub: ${lista}${orfaos.length > 10 ? ` e mais ${orfaos.length - 10}` : ""}. Cada um segura um branch preview/* no Neon para sempre, porque a integração só o apaga quando o branch do Git some: apague o branch (botão Delete branch no PR) e ligue Automatically delete head branches no GitHub.`);
+  }
+  return { prsAbertos: abertos.length, limiteAviso: PRS_ABERTOS_AVISO, branchesOrfaos: orfaos, avisos };
+}
+
+// Alguma story já chegou ao dev (ou passou dele)? A primeira, para o reason; null = nenhuma.
+export function precisaDoDeploy(stories, specs = []) {
+  const story = stories.find((s) => STAGES_COM_CODIGO.includes(s.stage));
+  if (story) return { story: story.number, onde: `está em ${story.stage}` };
+  const spec = specs.find((s) => SPECS_COM_CODIGO.includes(s.status));
+  if (spec) return { story: spec.issue, onde: `tem a spec em status: ${spec.status}` };
+  return null;
+}
+
+export function nextStep(artifacts, stories, ghAvailable, defaultName = "main", { whiz = false, automerge = false, whizSpec = false, specs = [] } = {}) {
   const waiting = (key, cmd) => {
     const a = artifacts[key];
     if (a.merged) return null;
@@ -279,8 +334,8 @@ export function nextStep(artifacts, stories, ghAvailable, defaultName = "main", 
   // "github", não "setup": o nome antigo se confundia com o comando /fsf:setup (que monta o app).
   if (!ghAvailable) return { action: "github", command: null, reason: "Conecte o repo ao GitHub (gh auth login + remoto) para seguir para o /fsf:backlog" };
   if (stories.length === 0) return { action: "run", command: "/fsf:backlog", reason: "Nenhuma story com a label type:story" };
-  const specs = waiting("backlog", "/fsf:backlog");
-  if (specs) return specs;
+  const backlogMd = waiting("backlog", "/fsf:backlog");
+  if (backlogMd) return backlogMd;
 
   const ds = waiting("designSystem", "/fsf:design-system");
   if (ds) return ds;
@@ -289,6 +344,17 @@ export function nextStep(artifacts, stories, ghAvailable, defaultName = "main", 
   const review = first("in-review");
   if (review && review.acceptanceTests === false) {
     return { action: "run", command: `/fsf:testes ${review.number}`, reason: `O PR #${review.pr.number} da story #${review.number} ainda não tem testes de aceite (a rastreabilidade do CI falha)`, story: review.number, pr: review.pr };
+  }
+  // Retro do Lida (2026-12-07): o /fsf:dev da primeira story com login precisou de banco em produção, o banco nasceu
+  // pelo Storage da Vercel e o /fsf:deploy nunca rodou. Nove previews depois, o Neon Free chegou a 10 branches e todo
+  // preview novo falhou ("Resource provisioning failed"). O deploy vem antes do próximo dev (e do merge de uma story).
+  const comCodigo = artifacts.deploy && !artifacts.deploy.merged ? precisaDoDeploy(stories, specs) : null;
+  if (comCodigo) {
+    const porque = `a story #${comCodigo.story} ${comCodigo.onde} e o produto ainda não tem o /fsf:deploy (nem docs/deploy.md nem scripts/fsf/migrate.mjs no branch padrão). Sem ele, o build da Vercel não migra o banco, e o banco acaba criado pelo Storage da Vercel, cujos branches de preview não são apagados: o plano gratuito do Neon (10 branches) acaba depois de alguns PRs e todo preview passa a falhar ("Resource provisioning failed"). O /fsf:deploy instala a migração no build e guia a integração Neon-Managed, com limpeza automática dos branches`;
+    const d = artifacts.deploy;
+    if (d.pendingPr) return { action: "merge", command: "/fsf:deploy", pr: d.pendingPr, reason: `Revisar e mergear o PR #${d.pendingPr.number} do /fsf:deploy antes do próximo dev: ${porque}` };
+    if (d.pendingBranch) return { action: "merge", command: "/fsf:deploy", branch: d.pendingBranch, reason: `Revisar e mergear o branch ${d.pendingBranch} em ${defaultName} antes do próximo dev: ${porque}` };
+    return { action: "run", command: "/fsf:deploy", reason: `Rode o /fsf:deploy antes do próximo dev: ${porque}` };
   }
   if (review) return reviewStep(review, { whiz, automerge });
   const gated = first("spec-review") ?? first("design-review");

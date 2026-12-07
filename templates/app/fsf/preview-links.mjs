@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Fantastic Software Factory: links do preview da Vercel no PR de protótipo (v1).
+// Fantastic Software Factory: links do preview da Vercel no PR de protótipo (v2).
 //
 // node scripts/fsf/preview-links.mjs   (no workflow fsf-preview, com GITHUB_EVENT_PATH, GITHUB_EVENT_NAME,
 //                                        GITHUB_REPOSITORY e GH_TOKEN)
@@ -253,7 +253,9 @@ export function secaoPreview({ base = null, origem = null, sha = null, specs = [
   if (!specs.length) partes.push("Nenhuma spec da story encontrada neste PR (`docs/specs/<n>-<slug>.md`).");
 
   const app = produto ?? "app";
-  partes.push(`> **Acesso.** O preview passa pela proteção da Vercel: na primeira vez, o navegador pede o login na sua conta da Vercel, que precisa ser da equipe do projeto. Telas de dentro do app também pedem login no ${app}. Telas públicas, como a de entrar ou uma aberta por link de e-mail (um convite, por exemplo), não pedem.`);
+  // v2: as telas internas com ?estado= abrem sem login fora da produção (modo protótipo do produto,
+  // src/lib/prototipo.ts): a pessoa revisora não precisa entrar no app.
+  partes.push(`> **Acesso.** O preview passa pela proteção da Vercel: na primeira vez, o navegador pede o login na sua conta da Vercel, que precisa ser da equipe do projeto. No ${app}, ninguém precisa entrar: os links com \`?estado=\` abrem a simulação do protótipo sem login, com uma pessoa simulada e só dados mock (nada é gravado). Uma tela de dentro do app aberta sem \`?estado=\` pede o login no ${app}, e em produção o modo protótipo não existe.`);
   return partes.join("\n\n") + "\n";
 }
 

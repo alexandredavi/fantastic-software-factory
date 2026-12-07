@@ -40,6 +40,8 @@ Leia com a ferramenta **Read**: a spec inteira (Produto, Design e **Técnica**),
 
 **Story que depende de outra**: se a Técnica usa algo que outra story cria (tabela, sessão, arquivo, tipo) e essa story ainda não está implementada (a spec dela não está em `dev` nem `done` em `specs[]`, e o que ela cria não existe no código), pare: diga `Parei: a #<n> depende da #<m>, que ainda não foi implementada. Rode /fsf:dev <m> primeiro.`, com o trecho da Técnica. Não implemente a outra story junto. A exceção é o que a própria Técnica manda criar na falta (ex.: "se ainda não existir, esta story o cria").
 
+**Story que cria o login** (o proxy `src/proxy.ts` e a checagem de sessão no layout do grupo `src/app/(app)/layout.tsx`): implemente junto o **modo protótipo**, seguindo a seção "Login e modo protótipo" de `docs/arquitetura.md`, mesmo que a Técnica não o cite: `src/lib/prototipo.ts`, o proxy que apaga o cabeçalho vindo do navegador antes de decidir e só marca a requisição sem cookie de sessão e com `?estado=`, e o layout que confere o modo **antes** de ler a sessão. Produção (`VERCEL_ENV=production`) nunca entra no modo, e toda server action continua exigindo sessão. Sem isso, a pessoa revisora precisa entrar com um usuário real no preview (que usa o banco de produção) e o `capturas.mjs` não fotografa as telas internas. Se o `docs/arquitetura.md` do produto não tem essa seção (produto montado antes do plugin 0.10.0), leia-a em `${CLAUDE_PLUGIN_ROOT}/templates/arquitetura.md` e acrescente-a ao do produto no mesmo PR. Toda página real que lê o banco confere a sessão antes, sem contar só com o layout (regra 5 da seção).
+
 ## 1. Preparar as camadas
 
 Rode com a ferramenta **Bash**, com **timeout de 600000 ms**, porque instala pacotes:

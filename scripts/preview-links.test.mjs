@@ -199,7 +199,7 @@ test("stories do PR de protótipo pelo marcador do gate", () => {
   assert.equal(storiesDoPrototipo(null), null);
 });
 
-test("comentário da #12: um link por rota e estado, aviso de acesso da Vercel e do login no Lida", () => {
+test("comentário da #12: um link por rota e estado, aviso de acesso da Vercel e do modo protótipo no Lida", () => {
   const md = secaoPreview({ base: BASE, origem: "deploy", sha: "58f0eb52633d55946a493f9831b032258fcf4263", specs: [{ caminho: "docs/specs/12-aceitar-convite.md", ...ROTAS_12 }], produto: "Lida", comentario: true });
   assert.ok(md.startsWith(MARCADOR));
   assert.match(md, /Preview da Vercel do commit `58f0eb5`: https:\/\/lida-git-design-12-aceitar-convite-alexandredavi\.vercel\.app/);
@@ -208,8 +208,19 @@ test("comentário da #12: um link por rota e estado, aviso de acesso da Vercel e
   assert.equal([...md.matchAll(/\]\(https:\/\//g)].length, 11, "5 links dos critérios + 6 dos estados (a base, sem colchetes, não conta)");
   assert.match(md, /proteção da Vercel/);
   assert.match(md, /conta da Vercel/);
-  assert.match(md, /login no Lida/);
-  assert.match(md, /Telas públicas/);
+  assert.match(md, /No Lida, ninguém precisa entrar/);
+  assert.match(md, /sem `\?estado=` pede o login no Lida/);
+});
+
+// Lida #44: o aviso mandava entrar no app para ver as telas internas, e o preview usa o banco de produção.
+// Com o modo protótipo do produto, os links com ?estado= abrem sem login, e a produção nunca entra no modo.
+test("aviso de acesso: os links com ?estado= abrem sem login no produto; sem ?estado= e em produção, o login vale", () => {
+  const md = secaoPreview({ base: BASE, origem: "deploy", specs: [{ caminho: "docs/specs/13-x.md", criterios: [{ rotulo: "AC-13.1", rotas: ["/time?estado=padrao"] }], estados: [] }], produto: "Lida" });
+  const acesso = md.split("\n").find((l) => l.startsWith("> **Acesso.**")) ?? "";
+  assert.match(acesso, /os links com `\?estado=` abrem a simulação do protótipo sem login/);
+  assert.match(acesso, /só dados mock \(nada é gravado\)/);
+  assert.match(acesso, /em produção o modo protótipo não existe/);
+  assert.doesNotMatch(acesso, /também pedem login|entre (antes|como)/, "nada de mandar a pessoa revisora entrar no app");
 });
 
 test("seção sem endereço: rotas sem link e onde achar o preview; rota dinâmica nunca vira link; spec sem rotas é dita", () => {
@@ -345,8 +356,8 @@ test("ensure preview: instala o workflow e o script, é idempotente e avisa scri
   assert.deepEqual(r.notes, []);
   assert.deepEqual(ensure("preview", { cwd: dir, "skip-install": true }).changed, []);
   const script = join(dir, "scripts/fsf/preview-links.mjs");
-  writeFileSync(script, readFileSync(script, "utf8").replace("(v1)", "(v0)"));
-  assert.match(ensure("preview", { cwd: dir, "skip-install": true }).notes.join("\n"), /preview-links\.mjs do produto é a v0/);
+  writeFileSync(script, readFileSync(script, "utf8").replace("(v2)", "(v1)"));
+  assert.match(ensure("preview", { cwd: dir, "skip-install": true }).notes.join("\n"), /preview-links\.mjs do produto é a v1; este plugin traz a v2/);
   assert.ok(existsSync(join(dir, ".github/workflows/fsf-preview.yml")));
 });
 

@@ -66,6 +66,7 @@ Rode um comando por vez, com a ferramenta Bash e timeout de 120000 ms. Na primei
 Regras do código:
 
 - **Shell do app**: se ainda não existir, crie `src/components/app-shell.tsx` (cabeçalho com o nome do produto e navegação para as rotas prototipadas) e um layout de grupo `src/app/(app)/layout.tsx` que o usa.
+- **Telas internas sem login**: fora da produção (preview da Vercel e `npm run dev`/`next start` local), uma tela de dentro do app aberta com `?estado=` mostra a simulação **sem login**, pelo modo protótipo (`src/lib/prototipo.ts`; seção "Login e modo protótipo" de `docs/arquitetura.md`): o layout do grupo `(app)` põe uma pessoa simulada no cabeçalho sem ler a sessão nem o banco. Por isso, com `?estado=`, a página usa **só mocks**: não chama `obterPessoaAtual()`, `getDb()` nem server action (as ações da simulação são em memória). As server actions continuam exigindo sessão, e sem `?estado=` (ou em produção) o login continua obrigatório. Ninguém precisa entrar no produto para revisar o protótipo. **Produto com login e sem `src/lib/prototipo.ts`** (o `src/proxy.ts` manda para `/entrar` e o modo não existe; produto montado antes do plugin 0.10.0): acrescente o modo neste PR, seguindo a seção (se o `docs/arquitetura.md` do produto não a tem, leia-a em `${CLAUDE_PLUGIN_ROOT}/templates/arquitetura.md` e acrescente-a ao do produto), e diga isso no `--summary` do gate. Produto ainda sem login: nada a fazer, as telas já abrem.
 - **Tipos** do domínio em `src/lib/types/<dominio>.ts`. **Mocks** tipados em `src/lib/mocks/<dominio>.ts`, com dados realistas em PT-BR (nomes, valores em R$, datas dd/mm). Nenhuma chamada a API ou banco.
 - **Story de conteúdo** (privacidade, termos, ajuda, sobre): sem dado para simular, então sem tipos nem mocks, e sem `?estado=` se nenhum estado se aplica. Toda afirmação do texto sobre o produto (o que fica guardado, onde, por quanto tempo, quem vê) é **conferida no código** (`src/`) antes de escrita, e a spec cita o arquivo que a sustenta. Se o pedido da story ou um texto já publicado contradiz o código, escreva conforme o código e registre a divergência na spec: um texto legal que repete uma promessa falsa está errado.
 - **Estados**: o estado vem de `?estado=` em `searchParams`. Carregando = `Skeleton`. Erro = `Alert variant="destructive"` com uma ação de tentar de novo. **Nunca lance erro** (`throw`) para mostrar o `error.tsx` no `?estado=erro`: o `capturas.mjs` reprova pelo erro no console (ex.: React #441). Se a rota já tem `error.tsx`, extraia o aviso dele num componente e reuse esse componente no `?estado=erro`. Vazio = mensagem e um próximo passo claro.
@@ -130,7 +131,7 @@ Lint e build não veem se a tela ficou genérica. Tire as capturas de **cada rot
 node ${CLAUDE_PLUGIN_ROOT}/scripts/capturas.mjs --rotas "timer,timer?estado=vazio,timer?estado=carregando,timer?estado=erro" --saida .fsf/capturas/rodada-1
 ```
 
-Cada rodada grava na sua pasta (`rodada-1`, `rodada-2`), para o antes e o depois ficarem lado a lado.
+Cada rodada grava na sua pasta (`rodada-1`, `rodada-2`), para o antes e o depois ficarem lado a lado. As telas internas saem sem login pelo modo protótipo, por isso cada rota interna vai **com `?estado=`**. Captura de uma tela interna que mostra a página de entrar = o modo protótipo falta ou está quebrado (veja "Telas internas sem login", no passo 2).
 
 **AC que só aparece depois de interagir** (edição aberta, mensagem de validação, aviso com desfazer, falha depois de salvar): a tela parada não mostra. Escreva com Write um roteiro em `.fsf/capturas/roteiro.json`, um item por estado, e passe `--roteiro .fsf/capturas/roteiro.json` no mesmo comando (com ou sem `--rotas`). Não suba servidor nem navegador à parte.
 
@@ -198,7 +199,7 @@ node ${CLAUDE_PLUGIN_ROOT}/scripts/ensure.mjs preview
 Leia o JSON: `notes` com versão desatualizada → repasse na resposta final, sem mexer no arquivo. Depois, abra o gate:
 
 ```
-node ${CLAUDE_PLUGIN_ROOT}/scripts/gate.mjs --stage prototipo --branch design/<n>-<slug> --stories <n>[,<m>] --title "chore(prototipo): #<n> <título da story>" --paths src,<caminho da spec>,package.json,package-lock.json,components.json,.github/workflows/fsf-preview.yml,scripts/fsf/preview-links.mjs --summary "<resumo sem aspas duplas, crases nem $: rotas, quantos ACs cobertos, estados e a autocrítica visual>"
+node ${CLAUDE_PLUGIN_ROOT}/scripts/gate.mjs --stage prototipo --branch design/<n>-<slug> --stories <n>[,<m>] --title "chore(prototipo): #<n> <título da story>" --paths src,<caminho da spec>,docs/arquitetura.md,package.json,package-lock.json,components.json,.github/workflows/fsf-preview.yml,scripts/fsf/preview-links.mjs --summary "<resumo sem aspas duplas, crases nem $: rotas, quantos ACs cobertos, estados e a autocrítica visual>"
 ```
 
 O corpo do PR ganha a seção **Ver no preview**, montada das tabelas "Como ver cada critério" e "Estados" da spec: por isso cada rota vai entre crases, com `?estado=` quando for um estado. Quando o deploy da Vercel termina, o workflow `fsf-preview` comenta no PR o link de cada rota na URL real do preview. Ele só roda depois de estar na branch padrão: no primeiro PR de protótipo que o traz, valem os links da seção do corpo. O workflow e o script vão no `--paths`; se nada mudou neles, o gate não os inclui no commit.
@@ -216,7 +217,7 @@ Responda curto:
 - Rotas criadas e o mapa `AC → onde ver`
 - Links de estado (`?estado=vazio` etc.)
 - Autocrítica visual: o que foi achado e mudado
-- Link do PR e: "Abra as telas pelos links da seção **Ver no preview** do PR (o comentário do `fsf-preview` confirma a URL quando o deploy da Vercel termina, em 1 a 2 minutos) ou rode `npm run dev`. O preview pede o login na sua conta da Vercel e, nas telas de dentro do app, o login no produto. **Revise e mergeie. O merge é o gate**, e a story recebe `design:approved`. Depois, rode `/fsf:spec`." Com o Mr. Whiz instalado (`whizSpec: true` no status), troque a última frase por: "Depois do merge, o Mr. Whiz escreve a spec no GitHub Actions e dá o parecer no PR dela; o merge da spec é seu."
+- Link do PR e: "Abra as telas pelos links da seção **Ver no preview** do PR (o comentário do `fsf-preview` confirma a URL quando o deploy da Vercel termina, em 1 a 2 minutos) ou rode `npm run dev`. O preview pede o login na sua conta da Vercel; no produto, ninguém precisa entrar: as telas com `?estado=` abrem a simulação sem login (o modo protótipo não existe em produção). **Revise e mergeie. O merge é o gate**, e a story recebe `design:approved`. Depois, rode `/fsf:spec`." Com o Mr. Whiz instalado (`whizSpec: true` no status), troque a última frase por: "Depois do merge, o Mr. Whiz escreve a spec no GitHub Actions e dá o parecer no PR dela; o merge da spec é seu."
 
 Não rode a próxima etapa.
 

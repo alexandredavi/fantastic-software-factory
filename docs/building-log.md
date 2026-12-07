@@ -750,3 +750,15 @@ No `lida`, o `/fsf:dev` da primeira story com login (#10) precisou de banco em p
 
 **Limite:** o `status.mjs` não lê a seção Técnica, então cobra o deploy de toda story que chega ao dev, com banco ou sem; é o `/fsf:dev` que decide parar ou não. A troca no próprio Lida é da pessoa, nos painéis, e não está neste PR.
 
+**A troca no Lida, de verdade** (feita em outra sessão, com os painéis da pessoa), corrigiu o runbook em oito pontos:
+- o *Import* do Neon cria o projeto e importa num branch novo `import`, que precisa de *Set as default*; o `production` vazio ocupa uma vaga;
+- com a integração Neon-Managed já instalada para projetos específicos (de outro produto), o projeto novo da Vercel não aparece no Neon até entrar em *Manage Access* (a entrada do Neon sem "Billed via Vercel");
+- o *Connect* pelo console do Neon não tem a opção de Development: cria o `vercel-dev` e põe `DATABASE_URL`/`DATABASE_URL_UNPOOLED` em Development. O runbook mandava deixar desligado, o que nesse fluxo não existe; agora diz a verdade (uma vaga, aponta para o `vercel-dev`, nunca para a produção), e o comentário do `db/index.ts` também;
+- *Automatically delete obsolete Neon branches* já vem ligado em *Settings → Vercel → Branches*;
+- o banco antigo sai antes de ligar o novo, e dá para desconectar pela CLI (`vercel integration-resource disconnect <banco> <projeto> --yes`);
+- no primeiro preview, a integração cancela o build disparado e começa outro: "The deployment has been canceled" é esperado;
+- PR aberto antes do `/fsf:deploy` não migra no preview até atualizar o branch com a `main`;
+- a migração `0002` do Lida nunca tinha chegado à produção (era aplicada à mão) e entrou no primeiro redeploy com `FSF_MIGRATE=1`.
+
+Prova: `deploy-antes-do-dev.test.mjs`, os dois últimos testes.
+

@@ -72,7 +72,7 @@ test("runbook: troca do banco do Storage da Vercel para a Neon-Managed sem perde
     ultimo = i;
   }
   assert.match(md, /organização gerenciada pelo Neon/);
-  assert.match(md, /Import data/);
+  assert.match(md, /\*Projects\* → \*Import\*, o Import Data Assistant/);
   assert.match(md, /pg_dump -Fc --no-owner --no-acl -d "\$BANCO_ANTIGO"/);
   assert.match(md, /pg_restore --no-owner --no-acl -d "\$BANCO_NOVO"/);
   assert.match(md, /schema `drizzle` com a tabela `__drizzle_migrations`/);
@@ -96,3 +96,33 @@ test("deploy (skill): passo 4 reconhece Resource provisioning failed e manda ver
   assert.match(config, /segue no banco antigo até o redeploy/);
   assert.match(config, /\$\{CLAUDE_PLUGIN_ROOT\}\/templates\/deploy\.md/);
 });
+
+// Lições da troca real no Lida (Storage → Neon-Managed), relatadas pela sessão que fez a migração.
+test("runbook: o que a troca real no Lida ensinou (import, acesso da integração, Development, ordem, cancelamento, PR antigo)", () => {
+  const md = read("templates/deploy.md");
+  const config = secao(md, "Configuração (uma vez)");
+  assert.match(config, /\*\*não há essa opção\*\*/, "o connect pelo console do Neon não tem a opção de Development");
+  assert.match(config, /`vercel-dev`[^\n]*`DATABASE_URL_UNPOOLED`[^\n]*nunca para a produção/);
+  assert.doesNotMatch(config, /deixe \*\*desligado\*\* o branch do ambiente de desenvolvimento/, "não promete um toggle que não existe");
+  assert.match(config, /já vem ligado/);
+  assert.match(config, /sem\*\* "Billed via Vercel" → \*Manage Access\*/);
+
+  const diag = secao(md, "Diagnóstico");
+  assert.match(diag, /"The deployment has been canceled"[^\n]*é esperado/);
+  assert.match(diag, /\*\*PR aberto antes do `\/fsf:deploy`\*\*[^\n]*atualizar o branch com a `main`/);
+
+  const troca = secao(md, "Produto que já usa o banco do Storage da Vercel");
+  assert.match(troca, /branch \*\*novo, chamado `import`\*\*/);
+  assert.match(troca, /\*\*Set as default\*\*/);
+  assert.match(troca, /vercel integration-resource disconnect <banco> <projeto> --yes/);
+  assert.ok(troca.indexOf("3. **Desconectar o banco antigo") < troca.indexOf("4. **Ligar a integração"), "desconecta antes de ligar");
+  assert.match(troca, /antes de ligar o novo/);
+  assert.match(troca, /a `0002` nunca tinha sido aplicada/);
+});
+
+test("db: o comentário do getDb diz que o Development aponta para o vercel-dev, não para a produção", () => {
+  const db = read("templates/app/db/index.ts");
+  assert.match(db, /vercel-dev`, nunca a produção/);
+  assert.doesNotMatch(db, /URL da PRODUÇÃO/);
+});
+

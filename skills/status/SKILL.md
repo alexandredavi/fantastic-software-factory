@@ -23,7 +23,7 @@ node ${CLAUDE_PLUGIN_ROOT}/scripts/status.mjs $ARGUMENTS .
 
 - `defaultBranch` / `comparedTo` — o branch padrão e a ref usada como "aprovado" (com remoto, `origin/<padrão>` depois de um `git fetch`)
 - `nome` — o nome do produto escolhido no discovery (`null` antes dele)
-- `artifacts.{discovery,app,prd,backlog,designSystem}` — `merged` (está no branch padrão; para o backlog, `docs/specs/`), `pendingPr` (PR de gate aberto) e `pendingBranch` (gate só local, sem GitHub)
+- `artifacts.{discovery,app,prd,backlog,designSystem,deploy}` — `merged` (está no branch padrão; para o backlog, `docs/specs/`; para o deploy, `docs/deploy.md` ou `scripts/fsf/migrate.mjs`), `pendingPr` (PR de gate aberto) e `pendingBranch` (gate só local, sem GitHub)
 - `github` — `"ok"` ou o motivo de não conseguir ler issues/PRs
 - `summary` — contagem de épicos e stories por estágio
 - `stories[]` — `number`, `title`, `stage` (`backlog` → `design-review` → `design-approved` → `spec-review` → `ready-for-dev` → `in-review` → `done`), `pr` (o PR de gate ou de dev aberto)
@@ -49,6 +49,7 @@ Responda em PT-BR, curto, neste formato:
 | PRD | … |
 | Backlog | <n> épicos, <n> stories + estado das specs (✅ / 🔶 PR #n / ⬜) |
 | Design System | … |
+| Deploy | ✅ mergeado / 🔶 PR #n aguardando merge / ⬜ pendente (cobrado quando a primeira story chega ao dev) |
 | Stories | backlog <n> · protótipo em review <n> · protótipo aprovado <n> · spec em review <n> · prontas p/ dev <n> · em review <n> · concluídas <n> |
 
 **Próximo passo:** `<next.command>` — <next.reason>
@@ -60,6 +61,7 @@ Responda em PT-BR, curto, neste formato:
 - `action: "github"` → não há comando: explique o que configurar (`gh auth login`, criar o repo no GitHub e o remoto) antes de seguir para o backlog.
 - A ordem é **discovery → setup → PRD**: o discovery vem primeiro, mesmo numa pasta vazia sem git, porque dele sai o nome do produto. O repositório no GitHub nasce no fim do discovery, com esse nome, e o `/fsf:setup` usa o mesmo nome no app. Nunca sugira criar o repositório (ou rodar `git init`) antes do discovery.
 - `action: "run"` com `github` diferente de `"ok"` (antes do backlog) → o próximo passo **continua** sendo o `next.command`. Discovery, setup e PRD funcionam sem GitHub: o gate vira um branch local, e o discovery e o setup oferecem criar o repositório com o nome do produto. Acrescente uma linha avisando que o GitHub será necessário a partir do backlog. Não trate isso como erro nem como contradição.
+- `next.command` = `/fsf:deploy` → alguma story chegou ao dev e o produto ainda não tem a migração no build nem o runbook. Mostre o `next.reason` inteiro: o deploy vem antes do próximo dev, e o banco de produção nunca é criado pelo *Storage* da Vercel.
 - Se houver stories, liste até 5 abaixo da tabela com `#número título — estágio`, priorizando as que estão em review e prontas para dev.
 
 Não rode o próximo comando automaticamente — só indique.

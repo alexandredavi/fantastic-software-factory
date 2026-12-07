@@ -23,7 +23,14 @@ const ARTIFACTS = {
   prd: { path: "docs/product/prd.md", prPrefix: "docs/product/prd.md", gateBranch: "docs/prd" },
   backlog: { path: "docs/specs", prPrefix: "docs/specs/", gateBranch: "docs/backlog" },
   designSystem: { path: "docs/design/README.md", prPrefix: "docs/design/", gateBranch: "design/system" },
+  // /fsf:deploy: o runbook ou a migração no build. Não é uma etapa da sequência: o nextStep só cobra quando alguma
+  // story chega ao dev (ver precisaDoDeploy).
+  deploy: { path: "docs/deploy.md", prPrefix: "docs/deploy.md", gateBranch: "chore/deploy", alt: "scripts/fsf/migrate.mjs" },
 };
+
+// Estágios em que a story já tem (ou está para ter) código no produto, e status de spec já implementada.
+const STAGES_COM_CODIGO = ["ready-for-dev", "in-review", "done"];
+const SPECS_COM_CODIGO = ["dev", "done"];
 
 function run(cmd, args, cwd) {
   try {
@@ -178,9 +185,9 @@ export function collect(cwd) {
   const prs = gh.available ? gh.prs : [];
 
   const artifacts = {};
-  for (const [key, { path, prPrefix, gateBranch }] of Object.entries(ARTIFACTS)) {
-    const merged = artifactState(cwd, def.ref, path);
-    const pr = merged ? null : pendingStagePr(prs, prPrefix);
+  for (const [key, { path, prPrefix, gateBranch, alt }] of Object.entries(ARTIFACTS)) {
+    const merged = artifactState(cwd, def.ref, path) || (alt ? artifactState(cwd, def.ref, alt) : false);
+    const pr = merged ? null : pendingStagePr(prs, prPrefix) ?? (alt ? pendingStagePr(prs, alt) : undefined);
     const localBranch = merged || pr ? null : pendingLocalBranch(cwd, def.ref, gateBranch, path);
     artifacts[key] = { path, merged, pendingPr: pr ? { number: pr.number, url: pr.url } : null, pendingBranch: localBranch };
   }
@@ -241,14 +248,24 @@ export function collect(cwd) {
     done: count("done"),
   };
 
+  const specs = listSpecs(cwd, def.ref);
   return {
     cwd, nome: nomeDoProduto(cwd), defaultBranch: def.name, comparedTo: def.ref, fetched: def.fetched,
-    github: gh.available ? "ok" : gh.reason, artifacts, summary, stories, specs: listSpecs(cwd, def.ref), whiz, automerge, whizSpec, rodandoNoWhiz,
-    next: nextStep(artifacts, stories, gh.available, def.name, { whiz: whiz && !rodandoNoWhiz, automerge, whizSpec: whizSpec && !rodandoNoWhiz }),
+    github: gh.available ? "ok" : gh.reason, artifacts, summary, stories, specs, whiz, automerge, whizSpec, rodandoNoWhiz,
+    next: nextStep(artifacts, stories, gh.available, def.name, { whiz: whiz && !rodandoNoWhiz, automerge, whizSpec: whizSpec && !rodandoNoWhiz, specs }),
   };
 }
 
-export function nextStep(artifacts, stories, ghAvailable, defaultName = "main", { whiz = false, automerge = false, whizSpec = false } = {}) {
+// Alguma story já chegou ao dev (ou passou dele)? A primeira, para o reason; null = nenhuma.
+export function precisaDoDeploy(stories, specs = []) {
+  const story = stories.find((s) => STAGES_COM_CODIGO.includes(s.stage));
+  if (story) return { story: story.number, onde: `está em ${story.stage}` };
+  const spec = specs.find((s) => SPECS_COM_CODIGO.includes(s.status));
+  if (spec) return { story: spec.issue, onde: `tem a spec em status: ${spec.status}` };
+  return null;
+}
+
+export function nextStep(artifacts, stories, ghAvailable, defaultName = "main", { whiz = false, automerge = false, whizSpec = false, specs = [] } = {}) {
   const waiting = (key, cmd) => {
     const a = artifacts[key];
     if (a.merged) return null;
@@ -279,8 +296,8 @@ export function nextStep(artifacts, stories, ghAvailable, defaultName = "main", 
   // "github", não "setup": o nome antigo se confundia com o comando /fsf:setup (que monta o app).
   if (!ghAvailable) return { action: "github", command: null, reason: "Conecte o repo ao GitHub (gh auth login + remoto) para seguir para o /fsf:backlog" };
   if (stories.length === 0) return { action: "run", command: "/fsf:backlog", reason: "Nenhuma story com a label type:story" };
-  const specs = waiting("backlog", "/fsf:backlog");
-  if (specs) return specs;
+  const backlogMd = waiting("backlog", "/fsf:backlog");
+  if (backlogMd) return backlogMd;
 
   const ds = waiting("designSystem", "/fsf:design-system");
   if (ds) return ds;
@@ -289,6 +306,17 @@ export function nextStep(artifacts, stories, ghAvailable, defaultName = "main", 
   const review = first("in-review");
   if (review && review.acceptanceTests === false) {
     return { action: "run", command: `/fsf:testes ${review.number}`, reason: `O PR #${review.pr.number} da story #${review.number} ainda não tem testes de aceite (a rastreabilidade do CI falha)`, story: review.number, pr: review.pr };
+  }
+  // Retro do Lida (2026-12-07): o /fsf:dev da primeira story com login precisou de banco em produção, o banco nasceu
+  // pelo Storage da Vercel e o /fsf:deploy nunca rodou. Nove previews depois, o Neon Free chegou a 10 branches e todo
+  // preview novo falhou ("Resource provisioning failed"). O deploy vem antes do próximo dev (e do merge de uma story).
+  const comCodigo = artifacts.deploy && !artifacts.deploy.merged ? precisaDoDeploy(stories, specs) : null;
+  if (comCodigo) {
+    const porque = `a story #${comCodigo.story} ${comCodigo.onde} e o produto ainda não tem o /fsf:deploy (nem docs/deploy.md nem scripts/fsf/migrate.mjs no branch padrão). Sem ele, o build da Vercel não migra o banco, e o banco acaba criado pelo Storage da Vercel, cujos branches de preview não são apagados: o plano gratuito do Neon (10 branches) acaba depois de alguns PRs e todo preview passa a falhar ("Resource provisioning failed"). O /fsf:deploy instala a migração no build e guia a integração Neon-Managed, com limpeza automática dos branches`;
+    const d = artifacts.deploy;
+    if (d.pendingPr) return { action: "merge", command: "/fsf:deploy", pr: d.pendingPr, reason: `Revisar e mergear o PR #${d.pendingPr.number} do /fsf:deploy antes do próximo dev: ${porque}` };
+    if (d.pendingBranch) return { action: "merge", command: "/fsf:deploy", branch: d.pendingBranch, reason: `Revisar e mergear o branch ${d.pendingBranch} em ${defaultName} antes do próximo dev: ${porque}` };
+    return { action: "run", command: "/fsf:deploy", reason: `Rode o /fsf:deploy antes do próximo dev: ${porque}` };
   }
   if (review) return reviewStep(review, { whiz, automerge });
   const gated = first("spec-review") ?? first("design-review");

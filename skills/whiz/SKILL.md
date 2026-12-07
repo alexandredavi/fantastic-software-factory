@@ -43,6 +43,7 @@ Pare aqui.
 ## `<número>` — disparar o dev para uma story
 
 1. `node ${CLAUDE_PLUGIN_ROOT}/scripts/status.mjs .`: a story precisa estar `ready-for-dev` em `stories[]`, ou ter `status: spec` em `specs[]`. Se não estiver, diga qual etapa falta e pare.
+   `artifacts.deploy.merged` é `false` e a story cria schema ou depende de banco em produção (a seção Técnica da spec) → **não dispare**: o `/fsf:dev` no Actions vai parar sem PR. Diga para rodar `/fsf:deploy` antes (ou mergear o PR dele) e para não criar o banco pelo *Storage* da Vercel.
    `node ${CLAUDE_PLUGIN_ROOT}/scripts/whiz-check.mjs .`: se `main-exige-pr` ou `sem-bypass` falharem, **não dispare**. Explique o risco e o `comoCorrigir`.
 2. `gh workflow run fsf-whiz.yml -f story=<número>`
 3. `gh run list --workflow fsf-whiz.yml --limit 1`: mostre o link da execução.
@@ -122,6 +123,8 @@ Responda curto:
   4. Com "Bloqueia": corrija no PR com `/fsf:dev <story>` e peça o review de novo com `/fsf:whiz <story> review`.
 - Como acompanhar: `/fsf:whiz status`. Para disparar à mão: `/fsf:whiz <story>` (dev) ou `/fsf:whiz <story> spec`.
 - **Stories aprovadas antes da instalação.** Confira `stories[]` do status do passo 1: a story `design-approved` (sem PR de spec) ou `ready-for-dev` (sem PR de código) teve o merge **antes** de o Mr. Whiz existir no repo, e o Mr. Whiz nunca vai disparar sozinho para ela. Liste cada uma com o comando: `/fsf:whiz <n> spec` (design-approved) ou `/fsf:whiz <n>` (ready-for-dev). Não dispare sem a pessoa pedir.
+
+- **Sem o `/fsf:deploy`** (`artifacts.deploy.merged` é `false` no status do passo 1): avise que o Mr. Whiz para no dev de toda story que cria schema ou depende de banco em produção, até a pessoa rodar `/fsf:deploy` (migração no build e integração Neon-Managed). O banco nunca é criado pelo *Storage* da Vercel.
 
 Não dispare o Mr. Whiz sem a pessoa pedir.
 

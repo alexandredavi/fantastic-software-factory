@@ -33,7 +33,9 @@ function repo({ files = [], gh = null } = {}) {
 const story = (number, labels = [], state = "OPEN") => ({ number, title: `Story ${number}`, state, labels: ["type:story", ...labels].map((name) => ({ name })) });
 const PRODUCT = ["package.json", "docs/product/discovery.md", "docs/product/prd.md"];
 const BACKLOG = [...PRODUCT, "docs/specs/10-timer.md"];
-const ALL = [...BACKLOG, "docs/design/README.md"];
+const DS = [...BACKLOG, "docs/design/README.md"];
+// Produto com o /fsf:deploy instalado: o caso comum nos testes de story. Sem ele, o deploy vem antes do dev.
+const ALL = [...DS, "docs/deploy.md"];
 
 test("repo vazio sugere /fsf:discovery: o nome do produto vem antes do app", () => {
   const s = collect(repo({ gh: { issues: [], prs: [] } }));
@@ -409,3 +411,87 @@ test("Mr. Whiz v9: PR da spec aberto → o merge é da pessoa, mesmo com o Mr. W
   assert.equal(s.next.action, "merge");
   assert.equal(s.next.command, "/fsf:spec 12");
 }));
+
+// Retro do Lida (2026-12-07): a primeira story com login foi ao dev sem o /fsf:deploy. O banco nasceu pelo Storage da
+// Vercel, as migrações de produção eram à mão, e o Neon Free esgotou as 10 branches nos previews.
+test("Lida: story pronta para dev sem o /fsf:deploy → /fsf:deploy antes do dev, com o motivo", () => {
+  const s = collect(repo({ files: DS, gh: { issues: [story(10, ["spec:approved", "ready-for-dev"])], prs: [] } }));
+  assert.equal(s.artifacts.deploy.merged, false);
+  assert.equal(s.next.action, "run");
+  assert.equal(s.next.command, "/fsf:deploy");
+  assert.match(s.next.reason, /antes do próximo dev/);
+  assert.match(s.next.reason, /#10 está em ready-for-dev/);
+  assert.match(s.next.reason, /docs\/deploy\.md/);
+  assert.match(s.next.reason, /scripts\/fsf\/migrate\.mjs/);
+  assert.match(s.next.reason, /Storage da Vercel/);
+  assert.match(s.next.reason, /Neon-Managed/);
+  assert.match(s.next.reason, /Resource provisioning failed/);
+});
+
+test("Lida: story em review ou concluída sem o /fsf:deploy também cobra o deploy (antes do review e do release)", () => {
+  const emReview = { issues: [story(10, ["ready-for-dev"])], prs: [devPr({ number: 61, headRefName: "feat/10-x", body: "Closes #10" })] };
+  const dir = repo({ files: DS, gh: emReview });
+  const g = (...a) => execFileSync("git", a, { cwd: dir, stdio: "ignore" });
+  g("switch", "-q", "-c", "feat/10-x");
+  mkdirSync(join(dir, "e2e"), { recursive: true });
+  writeFileSync(join(dir, "e2e/10-x.spec.ts"), 'test("AC-10.1 — x", () => {});\n');
+  g("add", "-A");
+  g("commit", "-qm", "testes");
+  g("switch", "-q", "main");
+  const r = collect(dir);
+  assert.equal(r.stories[0].stage, "in-review");
+  assert.equal(r.next.command, "/fsf:deploy");
+  assert.match(r.next.reason, /#10 está em in-review/);
+
+  const done = collect(repo({ files: DS, gh: { issues: [story(10, [], "CLOSED")], prs: [] } }));
+  assert.equal(done.next.command, "/fsf:deploy");
+});
+
+test("Lida: sem teste de aceite no PR, o /fsf:testes continua antes (o /fsf:review lê esse next)", () => {
+  const gh = { issues: [story(12, ["ready-for-dev"])], prs: [{ number: 50, url: "u50", headRefName: "feat/12-timer", body: "Closes #12", files: [] }] };
+  const dir = repo({ files: DS, gh });
+  const g = (...a) => execFileSync("git", a, { cwd: dir, stdio: "ignore" });
+  g("switch", "-q", "-c", "feat/12-timer");
+  writeFileSync(join(dir, "README.md"), "# dev\n");
+  g("commit", "-qam", "dev sem teste");
+  assert.equal(collect(dir).next.command, "/fsf:testes 12");
+});
+
+test("Lida: spec em status dev sem o /fsf:deploy → /fsf:deploy, mesmo sem a label na issue", () => {
+  const dir = repo({ files: DS, gh: { issues: [story(10, ["design:approved"])], prs: [] } });
+  writeFileSync(join(dir, "docs/specs/10-timer.md"), "---\nissue: 10\nslug: timer\nstatus: dev\n---\n");
+  execFileSync("git", ["commit", "-qam", "spec em dev"], { cwd: dir });
+  const s = collect(dir);
+  assert.equal(s.next.command, "/fsf:deploy");
+  assert.match(s.next.reason, /spec em status: dev/);
+});
+
+test("Lida: antes do dev, o deploy não é cobrado (protótipo e spec seguem)", () => {
+  for (const labels of [[], ["design:approved"]]) {
+    const s = collect(repo({ files: DS, gh: { issues: [story(10, labels)], prs: [], variables: [{ name: "FSF_WHIZ_SPEC", value: "manual" }] } }));
+    assert.notEqual(s.next.command, "/fsf:deploy");
+  }
+});
+
+test("Lida: só a migração no build (scripts/fsf/migrate.mjs) já conta como deploy instalado", () => {
+  const s = collect(repo({ files: [...DS, "scripts/fsf/migrate.mjs"], gh: { issues: [story(10, ["ready-for-dev"])], prs: [] } }));
+  assert.equal(s.artifacts.deploy.merged, true);
+  assert.equal(s.next.command, "/fsf:dev 10");
+});
+
+test("Lida: PR do /fsf:deploy aberto → mergear antes do dev; com o Mr. Whiz, o deploy também vem antes da espera", () => semGithubWorkflow(() => {
+  const prDeploy = { number: 80, url: "u80", headRefName: "chore/deploy", body: "", files: [{ path: "scripts/fsf/migrate.mjs" }, { path: "docs/deploy.md" }] };
+  const s = collect(repo({ files: DS, gh: { issues: [story(10, ["ready-for-dev"])], prs: [prDeploy] } }));
+  assert.equal(s.next.action, "merge");
+  assert.equal(s.next.command, "/fsf:deploy");
+  assert.equal(s.next.pr.number, 80);
+  assert.match(s.next.reason, /antes do próximo dev/);
+
+  const whiz = collect(repo({ files: [...DS, ".github/workflows/fsf-whiz.yml"], gh: { issues: [story(10, ["ready-for-dev"])], prs: [] } }));
+  assert.equal(whiz.next.command, "/fsf:deploy");
+}));
+
+test("Lida: nextStep chamado sem artifacts.deploy (formato antigo) não cobra o deploy", () => {
+  const a = { discovery: { merged: true }, app: { merged: true }, prd: { merged: true }, backlog: { merged: true }, designSystem: { merged: true } };
+  assert.equal(nextStep(a, [{ number: 10, stage: "ready-for-dev" }], true).command, "/fsf:dev 10");
+});

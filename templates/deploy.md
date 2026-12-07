@@ -36,6 +36,38 @@ A integração é a **Neon-Managed** (sua conta do Neon ligada à Vercel), não 
 ## Diagnóstico
 
 - `/fsf:deploy status` mostra o **último** deploy de produção (depois de um rollback, pode não ser o que está no ar) e o preview de cada PR aberto.
-- Preview falhou sem log de build, com "One or more integration resources failed to provision" ou "Branch limit reached": o Neon chegou ao limite de branches. A integração apaga os `preview/*` sem branch no Git **no próximo preview**; se ainda faltar vaga, confira o passo 4 (branch do Git apagado depois do merge ou do fechamento) e apague à mão, no Neon (*Branches*), os `preview/*` de PRs que já terminaram. Nunca renomeie um branch `preview/*` nem crie um branch filho dele: a limpeza automática deixa de funcionar.
+- Preview falhou sem log de build, com "Resource provisioning failed", "One or more integration resources failed to provision" ou "Branch limit reached": o Neon chegou ao limite de branches. A integração apaga os `preview/*` sem branch no Git **no próximo preview**; se ainda faltar vaga, confira o passo 4 (branch do Git apagado depois do merge ou do fechamento) e apague à mão, no Neon (*Branches*), os `preview/*` de PRs que já terminaram. Nunca renomeie um branch `preview/*` nem crie um branch filho dele: a limpeza automática deixa de funcionar. Se o banco foi criado pelo *Storage* da Vercel, a limpeza nunca vai acontecer: veja "Produto que já usa o banco do Storage da Vercel", abaixo.
+- **Ver o motivo de um deploy que falhou sem log**: o painel só mostra o erro genérico. Pela API da Vercel, com a CLI logada (`vercel login`), use o id do deploy (`dpl_…`) ou a URL dele (`<projeto>-<hash>.vercel.app`):
+
+  ```
+  vercel api /v13/deployments/<id-ou-url>
+  ```
+
+  Procure `errorCode` (`BUILD_FAILED`), `errorMessage` e `integrations.status`. O limite de branches aparece como `errorMessage: "Resource provisioning failed"` com `integrations.status: "error"`. **No Git Bash do Windows**, rode com `MSYS_NO_PATHCONV=1 vercel api /v13/deployments/<id-ou-url>`: sem isso, o Git Bash converte o `/v13/...` num caminho do Windows (`C:/Program Files/Git/v13/...`) e a chamada não chega à API certa. No PowerShell e no Linux/macOS não precisa.
 - Preview sem `[fábrica] migrando (preview)` no log: a integração não entregou a `DATABASE_URL` do branch para aquele build, e o preview roda com o banco em memória (nada chega à produção). Confira o passo 2 e faça um redeploy do preview.
 - Build falhou com `[fábrica] migração falhou`: o deploy não sobe, e a versão anterior continua no ar. Leia o erro no log da Vercel.
+
+## Produto que já usa o banco do Storage da Vercel
+
+Se o banco de produção nasceu pelo *Storage* da Vercel (*Storage* → *Create Database* → Neon: a integração Vercel-Managed, com o projeto do Neon numa organização "Vercel: …"), os branches `preview/*` só somem quando a Vercel apaga o deploy, e o plano gratuito do Neon (10 branches) acaba depois de alguns PRs: todo preview novo falha com "Resource provisioning failed". Esse banco não muda de integração, e a organização "Vercel: …" não deixa criar projetos. A saída é trocar para a Neon-Managed, num projeto novo, **sem perder os dados de produção**.
+
+**Antes de começar:** o PR do `/fsf:deploy` está mergeado (o `build` é `node scripts/fsf/migrate.mjs && next build`; sem `FSF_MIGRATE=1` ele não migra nada, então o merge não toca no banco antigo). Separe uma **janela curta**, num horário sem uso, e avise o time: o deploy de produção que está no ar **segue gravando no banco antigo até o redeploy** do passo 5, e o que for gravado depois da cópia (passo 2) não vai para o banco novo. Faça os passos 2 a 5 em seguida. Nunca cole a URL de um banco no chat, numa issue ou num arquivo do repo.
+
+1. **Projeto novo no Neon, numa organização gerenciada pelo Neon.** Em neon.com, crie a conta (ou entre na sua) e, numa organização sua (não a "Vercel: …"), crie um projeto para o produto **na mesma região** e **na mesma versão do Postgres** do banco antigo.
+2. **Copiar os dados**, inteiros, incluindo o schema `drizzle` com a tabela `__drizzle_migrations`: é ela que diz ao `migrate.mjs` quais migrações já rodaram. Sem ela, o primeiro build tenta criar as tabelas de novo e falha com "already exists". Use as URLs **diretas** (sem `-pooler` no host) dos dois bancos, por um destes caminhos:
+   - **Import do console do Neon**: no projeto novo, *Import data*, com a URL do banco antigo. Depois confira que o schema `drizzle` veio junto; se não veio, use o `pg_dump`.
+   - **`pg_dump`/`pg_restore`** (o `pg_dump` da mesma versão do Postgres ou mais novo), com as URLs em variáveis de ambiente, não no comando:
+
+     ```
+     pg_dump -Fc --no-owner --no-acl -d "$BANCO_ANTIGO" -f producao.dump
+     pg_restore --no-owner --no-acl -d "$BANCO_NOVO" producao.dump
+     ```
+
+     Sem `-n public`: o dump precisa levar todos os schemas, inclusive o `drizzle`. Apague o `producao.dump` depois (tem dados de produção).
+
+   Conferência, nos dois bancos (*SQL Editor* do Neon): `select count(*) from drizzle.__drizzle_migrations;` dá o mesmo número, e a contagem das tabelas principais também.
+3. **Desconectar o banco antigo da Vercel, sem apagar.** No projeto da Vercel, *Storage* → o banco → **Disconnect** do projeto (não *Delete*). As variáveis que ele criou saem do projeto, mas o deploy que está no ar continua com as dele até o redeploy. O banco antigo fica como cópia de segurança: apague só depois de alguns dias com a produção no banco novo.
+4. **Ligar a integração Neon-Managed e o `FSF_MIGRATE=1`.** Siga os passos 2, 3 e 4 da Configuração, acima, escolhendo **o projeto novo** do Neon: *Automatically delete obsolete Neon branches* ligado, Development desligado, `FSF_MIGRATE=1` em Production e em Preview, e *Automatically delete head branches* no GitHub. Confira em *Settings → Environment Variables* que a `DATABASE_URL` de Production agora vem da integração Neon e que nenhuma variável do banco antigo ficou para trás.
+5. **Redeploy da `main` e conferência.** *Deployments* → o último deploy da `main` → *Redeploy*. No log do build: `[fábrica] migrando (production)` e `[fábrica] migrações aplicadas` (com o `__drizzle_migrations` copiado, nenhuma migração antiga roda de novo). Abra o produto e confira os dados de antes (entrar, uma lista com registros). Depois, abra ou atualize um PR e confira `[fábrica] migrando (preview)` no log e o branch `preview/<branch>` no projeto novo do Neon (*Branches*).
+
+**Se algo der errado depois do redeploy:** o *Instant Rollback* para o deploy anterior volta a usar o banco antigo (as variáveis ficam gravadas em cada deploy), mas o que foi gravado no banco novo nesse meio-tempo não vai junto. Corrija, faça o redeploy de novo e lembre do **Undo Rollback**, senão a `main` não volta a ser promovida.

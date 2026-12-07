@@ -78,7 +78,9 @@ E o segundo mais importante:
 
 Nada disso precisa de chave do Neon no GitHub: a limpeza é da própria integração, quando o branch do Git é apagado (*Automatically delete head branches* no GitHub).
 
-Você não cria conta, não conecta integração, não cria chave e não mexe em variável de ambiente nem em configuração do repo. Isso é da pessoa, nos painéis da Vercel, do Neon e do GitHub.
+**Produto que já tem banco de produção pelo *Storage* da Vercel** (o banco nasceu antes do `/fsf:deploy`, por exemplo no `/fsf:dev` da primeira story com login; a aba *Storage* do projeto na Vercel mostra um banco Neon; as migrações de produção eram aplicadas à mão com `npm run db:migrate`). Sempre que `drizzle/` já tem migrações, pergunte à pessoa se é o caso. Se for, a configuração não é a do passo 2 do runbook: mostre a seção **"Produto que já usa o banco do Storage da Vercel"** do `docs/deploy.md` (projeto novo numa organização do Neon gerenciada pelo Neon, cópia dos dados com o schema `drizzle`, desconectar o banco antigo sem apagar, integração e `FSF_MIGRATE=1`, redeploy da `main` e conferência) e avise que a janela de troca é curta: o deploy de produção que está no ar segue no banco antigo até o redeploy. Se o `docs/deploy.md` do produto não tem essa seção (instalado antes do plugin 0.11.0), leia-a em `${CLAUDE_PLUGIN_ROOT}/templates/deploy.md` e acrescente-a ao do produto no mesmo PR.
+
+Você não cria conta, não conecta integração, não cria chave, não copia dados de produção e não mexe em variável de ambiente nem em configuração do repo. Isso é da pessoa, nos painéis da Vercel, do Neon e do GitHub.
 
 ### 4. Verificar
 
@@ -88,7 +90,8 @@ Rode `node ${CLAUDE_PLUGIN_ROOT}/scripts/deploy-status.mjs` e mostre a tabela do
 - Preview com `state: "failure"` → peça o log do build na Vercel. Se aparecer `[fábrica] migração falhou`, o problema é a migração.
 - `buildMigrates: false` → o passo 2 não foi mergeado ainda.
 - `apagaBranchNoMerge: false` → mostre o passo 4 da configuração do `docs/deploy.md`: sem ele, a integração Neon não apaga os branches dos previews.
-- Preview com "One or more integration resources failed to provision" ou "Branch limit reached" → o Neon chegou ao limite de branches. Veja o Diagnóstico do `docs/deploy.md`.
+- Preview que falhou **sem log de build** → o motivo não aparece no painel. Peça para a pessoa rodar, com a CLI da Vercel logada, `vercel api /v13/deployments/<id-ou-url-do-deploy>` e olhar `errorCode`, `errorMessage` e `integrations.status`. **No Git Bash do Windows**, com `MSYS_NO_PATHCONV=1` na frente (`MSYS_NO_PATHCONV=1 vercel api /v13/deployments/<id>`): sem isso, o `/v13/...` vira um caminho do Windows. No PowerShell não precisa. Você não roda o `vercel`: o login é da pessoa.
+- Preview com "Resource provisioning failed" (`errorCode: BUILD_FAILED`, `integrations.status: error`), "One or more integration resources failed to provision" ou "Branch limit reached" → o Neon chegou ao limite de branches. Veja o Diagnóstico do `docs/deploy.md`. Se o banco foi criado pelo *Storage* da Vercel, a limpeza nunca vai acontecer: siga "Produto que já tem banco de produção pelo Storage da Vercel", no passo 3.
 
 ### 5. Fechar
 

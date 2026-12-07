@@ -431,3 +431,25 @@ test("gate de protótipo: o PR já abre com Ver no preview, um link por rota e e
   assert.ok(body.includes("[`/convite/k7Qm2Rv9?estado=expirado`](https://lida-git-design-12-aceitar-convite-alexandredavi.vercel.app/convite/k7Qm2Rv9?estado=expirado)"));
   assert.match(body, /proteção da Vercel/);
 });
+
+test("Mr. Whiz v11 no produto: o PR de protótipo, spec e código diz como pedir uma mudança por comentário", () => {
+  const dir = mkdtempSync(join(tmpdir(), "fsf-gate-pedido-"));
+  try {
+    const sem = buildBody({ cwd: dir, stage: "dev", summary: "x" });
+    assert.doesNotMatch(sem, /\/whiz/, "sem o Mr. Whiz, nada de /whiz");
+    mkdirSync(join(dir, ".github/workflows"), { recursive: true });
+    const atual = readFileSync(new URL("../templates/app/workflows/fsf-whiz.yml", import.meta.url), "utf8");
+    // Mr. Whiz v10 (sem o gatilho de comentário): ainda sem a dica
+    writeFileSync(join(dir, ".github/workflows/fsf-whiz.yml"), atual.replace(/^  issue_comment:\n    types: \[created\]\n/m, ""));
+    assert.doesNotMatch(buildBody({ cwd: dir, stage: "dev", summary: "x" }), /\/whiz/);
+    writeFileSync(join(dir, ".github/workflows/fsf-whiz.yml"), atual);
+    for (const stage of ["prototipo", "spec", "dev"]) {
+      const body = buildBody({ cwd: dir, stage, summary: "x" });
+      assert.match(body, /comente neste PR `\/whiz <o que mudar>`/, stage);
+      assert.ok(body.indexOf("/whiz") < body.indexOf("<!-- fsf:gate"), stage);
+    }
+    for (const stage of ["discovery", "prd", "backlog", "whiz"]) assert.doesNotMatch(buildBody({ cwd: dir, stage, summary: "x" }), /\/whiz </, stage);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

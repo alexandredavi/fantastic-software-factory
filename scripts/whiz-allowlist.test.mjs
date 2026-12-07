@@ -17,14 +17,17 @@ const WF = read("templates/app/workflows/fsf-whiz.yml");
 
 // ---------- allowedTools de cada passo do Claude ----------
 
+// Chave: a skill do passo; o passo que só atende um pedido por comentário (prompt terminado em --pedido) vira
+// "<skill>:pedido" (a spec tem os dois passos, com allowedTools diferentes).
 function allowedPorEtapa(wf) {
   const out = {};
-  for (const [, etapa, args] of wf.matchAll(/prompt: "\/fsf:(\w+)[^\n]*\n\s*claude_args: ([^\n]*)/g)) {
+  for (const [, etapa, resto, args] of wf.matchAll(/prompt: "\/fsf:(\w+)([^\n]*)\n\s*claude_args: ([^\n]*)/g)) {
     const lista = /--allowedTools "([^"]*)"/.exec(args)?.[1] ?? "";
-    out[etapa] = lista.split(",").map((s) => s.trim()).filter(Boolean);
+    out[/ --pedido"$/.test(resto) ? `${etapa}:pedido` : etapa] = lista.split(",").map((s) => s.trim()).filter(Boolean);
   }
   return out;
 }
+const skillDa = (chave) => chave.split(":")[0];
 
 // Regras do Claude Code: Bash(x:*) e Bash(x *) casam x e x seguido de argumentos; Bash(x) só x.
 function cobre(regras, cmd) {
@@ -67,16 +70,17 @@ const CITACOES = {
   "dev: npx <pacote>": "proibição, idem",
   "spec: npm run db:generate": "descreve o que o /fsf:dev roda; a spec não gera migração",
   "review: gh pr merge": "proibição: o merge é um passo de shell do workflow",
+  "prototipo: npx shadcn add": "descreve o que o add faz; o comando que a skill manda rodar é o npx shadcn@<versão> add",
 };
 const citacao = (skill, cmd) => Boolean(CITACOES[`${skill}: ${cmd}`]);
 
 test("todo comando que as skills mandam rodar cabe no allowedTools do passo da etapa no Mr. Whiz", () => {
   const porEtapa = allowedPorEtapa(WF);
-  assert.deepEqual(Object.keys(porEtapa).sort(), ["dev", "review", "spec", "testes"]);
+  assert.deepEqual(Object.keys(porEtapa).sort(), ["dev", "prototipo:pedido", "review", "spec", "spec:pedido", "testes"]);
   const faltando = [];
   for (const etapa of Object.keys(porEtapa)) {
-    for (const cmd of comandosDaSkill(read(`skills/${etapa}/SKILL.md`))) {
-      if (FORA_DO_WHIZ[cmd] || citacao(etapa, cmd)) continue;
+    for (const cmd of comandosDaSkill(read(`skills/${skillDa(etapa)}/SKILL.md`))) {
+      if (FORA_DO_WHIZ[cmd] || citacao(skillDa(etapa), cmd)) continue;
       if (!cobre(porEtapa[etapa], noWhiz(cmd))) faltando.push(`${etapa}: ${cmd}`);
     }
   }
@@ -129,7 +133,7 @@ function passos(wf) {
 test("cada sessão do Claude tem id e um resumo logo depois, antes da próxima sessão (todas gravam o mesmo arquivo)", () => {
   const ps = passos(WF);
   const claude = ps.map((p, i) => [p, i]).filter(([p]) => p.uses?.startsWith("anthropics/claude-code-action"));
-  assert.equal(claude.length, 4);
+  assert.equal(claude.length, 6);
   for (const [p, i] of claude) {
     assert.ok(p.id, `${p.name}: sem id`);
     const proxima = claude.find(([, j]) => j > i)?.[1] ?? ps.length;

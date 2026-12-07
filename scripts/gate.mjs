@@ -97,6 +97,15 @@ function readTree(cwd, rel) {
   return readdirSync(abs).flatMap((name) => readTree(cwd, `${rel.replace(/\/$/, "")}/${name}`));
 }
 
+// PRs que o Mr. Whiz (v11+, com o gatilho issue_comment) atende por comentário: protótipo, spec e código.
+const ETAPAS_COM_PEDIDO = new Set(["prototipo", "spec", "dev"]);
+export const DICA_PEDIDO = "**Pedir uma mudança sem abrir o Claude:** comente neste PR `/whiz <o que mudar>` (quem tem escrita no repo). O Mr. Whiz reage com 👀, ajusta aqui mesmo, revisa de novo e responde. Se o pedido muda o que já foi aprovado, ele volta à etapa neste PR e registra em \"Alterações depois da aprovação\" na spec: o merge aprova também essa mudança.";
+export function pedidoPorComentario(cwd, stage) {
+  if (!ETAPAS_COM_PEDIDO.has(stage)) return false;
+  const wf = join(cwd, ".github/workflows/fsf-whiz.yml");
+  return existsSync(wf) && /^\s*issue_comment:/m.test(readFileSync(wf, "utf8"));
+}
+
 // Corpo do PR: resumo (da skill) + links do preview (protótipo) + verificação automática (quando a etapa tem) + checklist da etapa
 // (templates/gates/<etapa>.md) + marcador.
 export function buildBody({ cwd = ".", stage, stories = [], summary, bodyFile, closes = [], verificacao, preview }) {
@@ -110,6 +119,7 @@ export function buildBody({ cwd = ".", stage, stories = [], summary, bodyFile, c
   }
   if (preview) parts.push(preview.trim());
   if (verificacao) parts.push(verificacao.trim());
+  if (!bodyFile && pedidoPorComentario(cwd, stage)) parts.push(DICA_PEDIDO);
   if (!bodyFile) {
     const checklist = join(TEMPLATES, `${stage}.md`);
     if (existsSync(checklist)) parts.push(readFileSync(checklist, "utf8").trim());

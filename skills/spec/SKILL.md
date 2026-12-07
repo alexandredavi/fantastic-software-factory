@@ -1,7 +1,7 @@
 ---
 name: spec
 description: Etapa de spec técnica da fábrica. Para uma story com protótipo aprovado, escreve a seção Técnica da spec (modelo de dados, regras de negócio, contratos, troca dos mocks, estados reais, plano de testes por critério de aceite) e abre o PR de gate (o merge aplica spec:approved e ready-for-dev). Use quando a pessoa disser "/fsf:spec", "escrever a spec técnica da story #N", "desenhar a implementação", ou quando o /fsf:status indicar esta etapa.
-argument-hint: "[número da story — padrão: a próxima com protótipo aprovado]"
+argument-hint: "[número da story — padrão: a próxima com protótipo aprovado] [--pedido]"
 allowed-tools: Bash(node ${CLAUDE_PLUGIN_ROOT}/scripts/sync.mjs *) Bash(node ${CLAUDE_PLUGIN_ROOT}/scripts/status.mjs *) Bash(node ${CLAUDE_PLUGIN_ROOT}/scripts/gate.mjs *) Bash(node ${CLAUDE_PLUGIN_ROOT}/scripts/spec-check.mjs *) PowerShell(node ${CLAUDE_PLUGIN_ROOT}/scripts/spec-check.mjs *) PowerShell(node ${CLAUDE_PLUGIN_ROOT}/scripts/sync.mjs *) PowerShell(node ${CLAUDE_PLUGIN_ROOT}/scripts/status.mjs *) PowerShell(node ${CLAUDE_PLUGIN_ROOT}/scripts/gate.mjs *) Read Write Edit Glob Grep AskUserQuestion Bash(node ${CLAUDE_PLUGIN_ROOT}/scripts/diario.mjs *) PowerShell(node ${CLAUDE_PLUGIN_ROOT}/scripts/diario.mjs *) ToolSearch mcp__ccd_pr__get_status mcp__ccd_pr__bind_pr mcp__ccd_pr__unbind_pr mcp__ccd_pr__set_monitor Bash(git rev-parse HEAD) PowerShell(git rev-parse HEAD)
 ---
 
@@ -28,6 +28,7 @@ node ${CLAUDE_PLUGIN_ROOT}/scripts/status.mjs .
 - Story: o número em `$ARGUMENTS`; ou, se o `next.command` for `/fsf:spec <n>`, esse `<n>`.
 - `next.action` = `wait` para esta story → **o Mr. Whiz já escreve esta spec** no GitHub Actions. Sem `--local` em `$ARGUMENTS`, diga isso, mostre o `next.reason` e **pare** (sem diário): rodar aqui ao mesmo tempo duplica o trabalho e os dois brigam pelo mesmo branch. Com `--local` (o Mr. Whiz não rodou ou falhou), siga.
 - `rodandoNoWhiz: true` → esta execução é o Mr. Whiz, no GitHub Actions: siga a seção **Sem como perguntar** abaixo durante toda a etapa.
+- **`--pedido` em `$ARGUMENTS`** (o Mr. Whiz atendendo um comentário `/whiz <o que mudar>` no PR da spec (`docs/spec-<n>-…`) da story): leia `${CLAUDE_PLUGIN_ROOT}/instrucoes/pedido-no-pr.md` com a ferramenta **Read** e siga-o durante toda a etapa. Ele diz como ir para o PR aberto, ajustar ou voltar a uma etapa já aprovada sem mudar nada em silêncio, e responder em `.fsf/resposta-pedido.md`.
 - Em `specs[]`, encontre a spec da story. O `status` dela (no branch padrão) diz o que já foi aprovado:
   - `design` → protótipo aprovado: siga.
   - `backlog` → falta o protótipo. Diga para rodar `/fsf:prototipo <n>` e pare.

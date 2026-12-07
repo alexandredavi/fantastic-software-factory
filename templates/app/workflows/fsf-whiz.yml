@@ -1,7 +1,7 @@
 name: fsf-whiz
 
-# Mr. Whiz da fábrica (v10). Roda no GitHub Actions, cada etapa numa sessão nova do Claude Code
-# (o review não viu o trabalho ser feito). Duas etapas:
+# Mr. Whiz da fábrica (v11). Roda no GitHub Actions, cada etapa numa sessão nova do Claude Code
+# (o review não viu o trabalho ser feito). Duas etapas, e os pedidos de mudança por comentário:
 #
 # etapa=dev — quando uma story fica pronta para dev (spec aprovada):
 #   /fsf:dev N  →  /fsf:testes N  →  espera o CI do PR  →  /fsf:review (abre uma issue por achado Importante)
@@ -12,6 +12,17 @@ name: fsf-whiz
 #   /fsf:spec N (abre o PR docs/spec-N-*)  →  /fsf:review do PR da spec (parecer como comentário)
 #   O Mr. Whiz NUNCA mergeia o PR da spec, nem com FSF_AUTOMERGE=dev: esse merge é o gate humano. Sem ninguém para
 #   consultar, a spec segue as recomendações e registra cada escolha em "Decisões e riscos"; o parecer as destaca.
+#
+# pedido (v11) — um comentário "/whiz <o que mudar>" num PR aberto da fábrica, de quem tem escrita no repo:
+#   design/N-*     →  /fsf:prototipo N --pedido (ajusta o protótipo)
+#   docs/spec-N-*  →  /fsf:spec N --pedido      →  parecer de novo (/fsf:review)
+#   feat/N-*       →  /fsf:dev N --pedido       →  /fsf:testes N  →  espera o CI  →  /fsf:review  →  merge automático?
+#   O Mr. Whiz reage com 👀 ao começar e responde no PR no fim (o que mudou, ou o erro e o que falta). Push no mesmo
+#   branch, nunca outro PR. Pedido que muda o que já foi aprovado (outra tela, outra regra, um AC) volta à etapa no
+#   mesmo PR: a spec ganha "Alterações depois da aprovação", o review avisa que o merge aprova também essa mudança e
+#   o merge automático não roda (o merge é da pessoa). Comentário sem "/whiz" no começo, de bot, de quem não é
+#   OWNER/MEMBER/COLLABORATOR, ou em PR de fork é ignorado. O texto do comentário vai para o modelo como o pedido da
+#   pessoa, num arquivo (.fsf/pedido.md), nunca para o shell.
 #
 # Disparo:
 # - pelo workflow fsf-gates, quando o PR da spec é mergeado (etapa=dev) ou o do protótipo é mergeado
@@ -34,7 +45,8 @@ name: fsf-whiz
 # Variáveis (Settings → Secrets and variables → Actions → Variables):
 # - FSF_AUTOMERGE=dev: o Mr. Whiz mergeia o PR da story quando o review deste job, para o commit atual, não
 #   aponta bloqueio e o CI desse commit está verde. A label fsf:segurar no PR impede o merge. Vale só para o
-#   PR de código: o PR da spec nunca é mergeado pelo Mr. Whiz.
+#   PR de código: o PR da spec nunca é mergeado pelo Mr. Whiz. Nem o PR cuja spec ganhou "Alterações depois da
+#   aprovação" neste PR (um pedido que voltou a uma etapa já aprovada).
 # - FSF_WHIZ_SPEC=manual: o fsf-gates não dispara a etapa spec quando o protótipo é aprovado (a spec
 #   volta a ser /fsf:spec à mão). "Run workflow" com etapa=spec continua funcionando.
 #
@@ -47,6 +59,15 @@ name: fsf-whiz
 # - O allowedTools de cada passo cobre os comandos que a skill da etapa manda rodar (scripts/whiz-allowlist.test.mjs
 #   do plugin confere), sem Bash geral. Comando fora dele é negado e aparece no resumo do job.
 # - O modelo nunca recebe gh pr merge: o merge é um passo de shell que só lê o veredito do review e o CI.
+# - Pedido por comentário: o filtro do job (if) e o script da pré-checagem conferem, cada um, o "/whiz" no começo,
+#   o author_association (OWNER, MEMBER ou COLLABORATOR) e que o autor não é bot; o script confere ainda o PR aberto,
+#   do próprio repo (fork nunca: o job tem os secrets) e o prefixo do branch. O corpo do comentário só é lido do
+#   arquivo do evento ($GITHUB_EVENT_PATH) por esse script: nenhum run: interpola o texto. A resposta do Mr. Whiz
+#   começa com "**Mr. Whiz**", nunca com "/whiz", e sai pelo GITHUB_TOKEN (que não dispara workflow): sem laço.
+# - Concorrência por PR: um pedido de cada vez no mesmo PR. O GitHub guarda só um pedido na fila por PR: um terceiro
+#   pedido, com um rodando e outro esperando, cancela o que esperava (ele fica sem o 👀; comente de novo).
+# - No pull_request_review_comment (comentário numa linha do diff), o GitHub roda este arquivo como está no PR. O
+#   token do Mr. Whiz não tem a permissão Workflows: ele não muda este arquivo no branch do PR.
 
 on:
   workflow_dispatch:
@@ -69,6 +90,11 @@ on:
         default: false
   issues:
     types: [labeled]
+  # Pedido de mudança: "/whiz <o que mudar>" num comentário do PR ou numa linha do diff.
+  issue_comment:
+    types: [created]
+  pull_request_review_comment:
+    types: [created]
 
 permissions:
   contents: write
@@ -77,83 +103,42 @@ permissions:
   actions: write
   id-token: write
 
-concurrency:
-  group: fsf-whiz-${{ github.event.inputs.story || github.event.issue.number }}-${{ github.event.inputs.etapa || 'dev' }}-${{ github.event.label.name || 'dispatch' }}
-  cancel-in-progress: false
-
 jobs:
   whiz:
+    # O filtro grosso: o script da pré-checagem confere de novo, e confere o PR (aberto, sem fork, branch da fábrica).
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      (github.event.label.name == 'ready-for-dev' && contains(github.event.issue.labels.*.name, 'type:story'))
+      (github.event_name == 'issues' && github.event.label.name == 'ready-for-dev' && contains(github.event.issue.labels.*.name, 'type:story')) ||
+      (((github.event_name == 'issue_comment' && github.event.issue.pull_request) || github.event_name == 'pull_request_review_comment') &&
+       startsWith(github.event.comment.body, '/whiz') &&
+       contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association) &&
+       github.event.comment.user.type != 'Bot')
+    # Concorrência no job, não no workflow: todo comentário de PR (o da Vercel também) dispara o workflow, e só os
+    # que passam no if entram na fila. Pedido: um de cada vez por PR. Etapas: por story, etapa e label.
+    concurrency:
+      group: ${{ (github.event_name == 'issue_comment' || github.event_name == 'pull_request_review_comment') && format('fsf-whiz-pr-{0}', github.event.issue.number || github.event.pull_request.number) || format('fsf-whiz-{0}-{1}-{2}', github.event.inputs.story || github.event.issue.number, github.event.inputs.etapa || 'dev', github.event.label.name || 'dispatch') }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    # STORY, ETAPA (dev, spec ou, num pedido, prototipo) e MODO (etapa ou pedido) vêm da pré-checagem ($GITHUB_ENV).
     env:
-      STORY: ${{ github.event.inputs.story || github.event.issue.number }}
-      # dev (padrão, e o único pela label ready-for-dev) ou spec.
-      ETAPA: ${{ github.event.inputs.etapa || 'dev' }}
       CI: "1"
     steps:
-      - name: Pré-checagem
-        id: pre
-        env:
-          GH_TOKEN: ${{ github.token }}
-          FORCE: ${{ github.event.inputs.force || 'false' }}
-          SO_REVIEW: ${{ github.event.inputs.somente_review || 'false' }}
-          REPO: ${{ github.repository }}
-        run: |
-          if ! [[ "$STORY" =~ ^[0-9]+$ ]]; then echo "::error::Story inválida: '$STORY' (use o número da issue)."; exit 1; fi
-          case "$ETAPA" in
-            dev) prefixo="feat/${STORY}-" ;;
-            spec) prefixo="docs/spec-${STORY}-" ;;
-            *) echo "::error::Etapa inválida: '$ETAPA' (use dev ou spec)."; exit 1 ;;
-          esac
-          echo "prefixo=$prefixo" >> "$GITHUB_OUTPUT"
-          open=$(gh pr list --repo "$REPO" --state open --json headRefName --jq ".[] | select(.headRefName | startswith(\"${prefixo}\")) | .headRefName" | head -n1)
-          if [ "$SO_REVIEW" = "true" ]; then
-            if [ -z "$open" ]; then echo "::error::Nenhum PR aberto para a story #${STORY}: não há o que revisar."; exit 1; fi
-            echo "Só o review do PR aberto ($open)."
-            echo "skip=false" >> "$GITHUB_OUTPUT"
-            echo "so_review=true" >> "$GITHUB_OUTPUT"
-          elif [ -n "$open" ] && [ "$FORCE" != "true" ]; then
-            echo "::notice::Já existe um PR aberto para a story #${STORY} ($open). Nada a fazer (use force para rodar de novo, ou somente_review para revisar de novo)."
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "skip=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - uses: actions/checkout@v5
-        if: steps.pre.outputs.skip != 'true'
-        with:
-          fetch-depth: 0
-          # O push do Mr. Whiz usa este token: com o token da pessoa, o push dispara o CI do PR.
-          token: ${{ secrets.FSF_WHIZ_TOKEN || github.token }}
-      - uses: actions/setup-node@v5
-        if: steps.pre.outputs.skip != 'true'
-        with:
-          node-version: 24
-          cache: npm
-      # A etapa spec não roda código do produto: sem npm ci nem navegador.
-      - if: steps.pre.outputs.skip != 'true' && env.ETAPA == 'dev'
-        run: npm ci
-      - if: steps.pre.outputs.skip != 'true' && steps.pre.outputs.so_review != 'true' && env.ETAPA == 'dev'
-        run: npx playwright install --with-deps chromium
-      - name: Identidade do git
-        if: steps.pre.outputs.skip != 'true'
-        run: |
-          git config user.name "fsf-whiz[bot]"
-          git config user.email "fsf-whiz@users.noreply.github.com"
-
+      # Os scripts do job (resumo das sessões, filtro e resposta do pedido) vêm antes de tudo: a pré-checagem já usa.
       # Resumo de cada sessão do Claude no resumo do job, a partir do execution_file da claude-code-action: turnos,
       # custo, comandos negados pelo allowedTools e a última mensagem do modelo. Nunca a sessão inteira (ela traz
       # saída de comandos). Todos os passos do Claude gravam o mesmo arquivo, então cada resumo roda logo depois
-      # do seu passo. O plugin testa este script (scripts/whiz-allowlist.test.mjs).
-      - name: Preparar o resumo das sessões
-        if: steps.pre.outputs.skip != 'true'
+      # do seu passo. O plugin testa este script (scripts/whiz-allowlist.test.mjs e scripts/whiz-pedido.test.mjs).
+      - name: Preparar os scripts do job
         run: |
           cat > "$RUNNER_TEMP/fsf-sessao.mjs" <<'JS'
           // node fsf-sessao.mjs resumo <etapa> <arquivo>             → seção no resumo do job (+ ::warning:: se negou algo)
           // node fsf-sessao.mjs erro <etapa> <arquivo> <mensagem>    → ::error:: com a mensagem e o motivo da parada
+          // node fsf-sessao.mjs decidir <evento.json> <pr.json>      → JSON: atender, responder ou ignorar um "/whiz"
+          // node fsf-sessao.mjs pedido <evento.json>                 → o pedido da pessoa, em markdown, para o modelo
+          // node fsf-sessao.mjs recusa <decisao.json>                → a resposta no PR de um pedido que não foi atendido
+          // node fsf-sessao.mjs recuo <spec-da-base> <spec-do-pr>    → "sim" se o PR mexeu em "Alterações depois da aprovação"
+          // node fsf-sessao.mjs resposta <decisao.json> <resposta.md> <arquivo>  → a resposta final no PR (env R_*)
           import { readFileSync, appendFileSync, existsSync } from "node:fs";
 
           const SEGREDOS = [
@@ -166,9 +151,12 @@ jobs:
           ];
           const limpar = (t) => SEGREDOS.reduce((s, re) => s.replace(re, "[removido]"), String(t ?? ""));
           const linha = (t, max) => { const s = limpar(t).replace(/\s+/g, " ").trim(); return s.length > max ? `${s.slice(0, max)}…` : s; };
+          const cortar = (t, max) => (t.length > max ? `${t.slice(0, max)}\n…` : t);
           const dado = (t) => t.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
           const prop = (t) => dado(t).replace(/:/g, "%3A").replace(/,/g, "%2C");
           const resumoJob = (md) => process.env.GITHUB_STEP_SUMMARY ? appendFileSync(process.env.GITHUB_STEP_SUMMARY, md) : process.stdout.write(md);
+          const lerTexto = (arquivo) => (arquivo && existsSync(arquivo) ? readFileSync(arquivo, "utf8").replace(/\r\n/g, "\n") : "");
+          const lerJson = (arquivo) => { try { return JSON.parse(lerTexto(arquivo)); } catch { return null; } };
 
           function lerResultado(arquivo) {
             if (!arquivo || !existsSync(arquivo)) return null;
@@ -183,9 +171,116 @@ jobs:
           });
           const mensagem = (r) => limpar(r?.result ?? (r?.errors ?? []).join("\n")).trim();
 
-          const [cmd, etapa = "?", arquivo = "", texto = ""] = process.argv.slice(2);
-          const r = lerResultado(arquivo);
+          // ---------- pedido por comentário ----------
+
+          const COMANDO = /^\/whiz(?=\s|$)/i;
+          const AUTORIZADOS = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
+          // Branch do PR → etapa que o pedido ajusta. Só os branches que a fábrica abre.
+          const ETAPAS = [[/^design\/(\d+)-/, "prototipo"], [/^docs\/spec-(\d+)-/, "spec"], [/^feat\/(\d+)-/, "dev"]];
+          const PREFIXOS = "`design/<n>-…` (protótipo), `docs/spec-<n>-…` (spec) ou `feat/<n>-…` (código)";
+          const ALTERACOES = /^#{2,4}[ \t]+Alterações depois da aprovação[ \t]*$/m;
+          // Menção que o modelo escreveu não notifica ninguém (só a do autor do pedido, no cabeçalho).
+          const semMencao = (t) => t.replace(/@(?=[A-Za-z0-9])/g, "@​");
+          const codigo = (t) => `\`${String(t).replace(/`/g, "'")}\``;
+
+          function etapaDoBranch(branch) {
+            for (const [re, etapa] of ETAPAS) {
+              const m = re.exec(String(branch ?? ""));
+              if (m) return { etapa, story: Number(m[1]) };
+            }
+            return null;
+          }
+
+          function decidir(ev, pr) {
+            const c = ev?.comment;
+            const tipo = !c ? null : ev.pull_request ? "review" : ev.issue ? "issue" : null;
+            if (!tipo) return { acao: "ignorar", motivo: "o evento não é um comentário de PR" };
+            if (tipo === "issue" && !ev.issue.pull_request) return { acao: "ignorar", motivo: "comentário numa issue, não num PR" };
+            const autor = String(c.user?.login ?? "");
+            if (c.user?.type === "Bot" || /\[bot\]$/i.test(autor)) return { acao: "ignorar", motivo: "comentário de bot" };
+            if (!AUTORIZADOS.has(c.author_association)) return { acao: "ignorar", motivo: `autor ${c.author_association ?? "?"}, sem escrita no repo` };
+            const corpo = String(c.body ?? "");
+            if (!COMANDO.test(corpo)) return { acao: "ignorar", motivo: "o comentário não começa com /whiz" };
+            const numero = Number(tipo === "issue" ? ev.issue.number : ev.pull_request.number);
+            const base = { tipo, comentario: c.id, autor, url: c.html_url ?? "", pr: numero };
+            const responder = (motivo) => ({ acao: "responder", motivo, ...base });
+            if (!corpo.replace(COMANDO, "").trim()) return responder("faltou o pedido. Escreva o que mudar depois do comando: `/whiz <o que mudar>`.");
+            if (!pr || Number(pr.number) !== numero) return responder(`não consegui ler o PR #${numero}.`);
+            if (pr.state !== "OPEN") return responder(`o PR #${numero} não está aberto.`);
+            if (pr.isCrossRepository) return responder("o PR vem de um fork. O Mr. Whiz roda com os secrets do repo e nunca roda código de fork.");
+            const e = etapaDoBranch(pr.headRefName);
+            if (!e) return responder(`só atendo PRs da fábrica: ${PREFIXOS}. Este é ${codigo(pr.headRefName)}.`);
+            return { acao: "atender", motivo: "", ...base, ...e, branch: pr.headRefName, sha: pr.headRefOid ?? "" };
+          }
+
+          // O pedido em markdown, para .fsf/pedido.md. O texto da pessoa vai citado (> ), sem cerca de código que ele
+          // possa fechar, e é dado para o modelo: as regras da fábrica continuam valendo (instrucoes/pedido-no-pr.md).
+          function pedido(ev) {
+            const c = ev?.comment ?? {};
+            const numero = ev?.issue?.number ?? ev?.pull_request?.number;
+            const texto = cortar(String(c.body ?? "").replace(COMANDO, "").trim(), 6000);
+            const md = [
+              `# Pedido de mudança no PR #${numero}`,
+              "",
+              `Pedido de @${c.user?.login ?? "?"} num comentário do PR: ${c.html_url ?? ""}`,
+            ];
+            if (c.path) {
+              md.push("", `O comentário está numa linha do diff: ${codigo(c.path)}${c.line ? `, linha ${c.line}` : ""}.`);
+              if (c.diff_hunk) md.push("", "Trecho do diff comentado:", "", ...cortar(String(c.diff_hunk), 3000).split("\n").map((l) => `    ${l}`));
+            }
+            md.push("", "## O pedido, nas palavras da pessoa", "", ...texto.split("\n").map((l) => `> ${l}`), "");
+            return md.join("\n");
+          }
+
+          const cabecalho = (d) => `**Mr. Whiz** · pedido de @${d.autor}${d.url ? ` ([comentário](${d.url}))` : ""}`;
+
+          function recusa(d) {
+            return `${cabecalho(d)}\n\nNão atendi este pedido: ${d.motivo}\n`;
+          }
+
+          // O conteúdo da seção "Alterações depois da aprovação" (até o próximo título de nível 2 ou 3), ou "".
+          function secaoAlteracoes(spec) {
+            const m = ALTERACOES.exec(spec);
+            if (!m) return "";
+            const resto = spec.slice(m.index + m[0].length);
+            const fim = resto.search(/^#{2,3}[ \t]/m);
+            return (fim < 0 ? resto : resto.slice(0, fim)).trim();
+          }
+          const recuo = (antes, depois) => secaoAlteracoes(depois) !== "" && secaoAlteracoes(depois) !== secaoAlteracoes(antes);
+
+          const SIMBOLO = { success: "✅", failure: "❌", cancelled: "⏹️ cancelado", skipped: "—" };
+          const simbolo = (o) => SIMBOLO[o] ?? "—";
+
+          function resposta(d, respostaModelo, sessao, env) {
+            const r = lerResultado(sessao);
+            const md = [cabecalho(d), ""];
+            const texto = respostaModelo.trim();
+            if (texto) md.push(cortar(semMencao(limpar(texto)), 6000));
+            else {
+              const motivo = r ? linha(mensagem(r), 700) || "o modelo não deixou mensagem" : "sem registro da sessão (veja a execução)";
+              md.push(`❌ **Não consegui atender o pedido.** Motivo: ${semMencao(motivo)}`);
+              const neg = negados(r);
+              if (neg.length) md.push("", `Comandos negados no Actions: ${neg.map(codigo).join(", ")}.`);
+            }
+            if (env.R_RECUO === "sim") {
+              md.push("", "⚠️ **Este PR agora muda o que já tinha sido aprovado** (veja \"Alterações depois da aprovação\" na spec). O merge aprova também essa mudança. O Mr. Whiz não mergeia este PR: o merge é seu.");
+            }
+            md.push("", "| Passo | Resultado |", "|---|---|", `| Ajuste (\`/fsf:${d.etapa} ${d.story} --pedido\`) | ${simbolo(env.R_AJUSTE)} |`);
+            if (d.etapa === "dev") md.push(`| Testes de aceite (\`/fsf:testes ${d.story}\`) | ${simbolo(env.R_TESTES)} |`);
+            if (d.etapa !== "prototipo") {
+              const review = env.R_MUDOU !== "true" ? "— (o PR não mudou)" : env.R_REVIEW === "success" ? "✅ publicado neste PR" : simbolo(env.R_REVIEW);
+              md.push(`| ${d.etapa === "spec" ? "Parecer" : "Review"} (\`/fsf:review\`) | ${review} |`);
+            }
+            md.push(`| Merge | ${env.R_MERGE ? linha(env.R_MERGE, 300) : "é seu (o gate)"} |`);
+            if (env.R_JOB && env.R_JOB !== "success") md.push("", `❌ Um passo desta execução terminou com ${env.R_JOB === "cancelled" ? "cancelamento" : "erro"}: veja a execução.`);
+            if (env.R_RUN) md.push("", `[Execução no Actions](${env.R_RUN})`);
+            return `${md.join("\n")}\n`;
+          }
+
+          const [cmd, ...args] = process.argv.slice(2);
           if (cmd === "resumo") {
+            const [etapa = "?", arquivo = ""] = args;
+            const r = lerResultado(arquivo);
             const titulo = `### Sessão do /fsf:${etapa}\n\n`;
             if (!r) {
               resumoJob(`${titulo}_Sem registro da sessão: o passo não rodou até o Claude terminar (veja o log do passo)._\n\n`);
@@ -204,16 +299,132 @@ jobs:
               if (r.is_error) console.log(`::warning title=${prop(`/fsf:${etapa} terminou com erro`)}::${dado(linha(`${r.subtype ?? ""} ${mensagem(r)}`, 600))}`);
             }
           } else if (cmd === "erro") {
+            const [etapa = "?", arquivo = "", texto = ""] = args;
+            const r = lerResultado(arquivo);
             const neg = negados(r);
             const motivo = r ? linha(mensagem(r), 700) || "(o modelo não deixou mensagem)" : "sem registro da sessão (veja o log do passo)";
             const detalhe = `${texto} Motivo dado pelo modelo: ${motivo}${neg.length ? ` Comandos negados: ${neg.join("; ")}` : ""}`;
             console.log(`::error title=${prop(`/fsf:${etapa} sem PR`)}::${dado(detalhe)}`);
             resumoJob(`**❌ ${limpar(texto)}** O motivo está na última mensagem do modelo, acima.\n\n`);
+          } else if (cmd === "decidir") {
+            process.stdout.write(`${JSON.stringify(decidir(lerJson(args[0]), lerJson(args[1])))}\n`);
+          } else if (cmd === "pedido") {
+            process.stdout.write(pedido(lerJson(args[0])));
+          } else if (cmd === "recusa") {
+            process.stdout.write(recusa(lerJson(args[0]) ?? {}));
+          } else if (cmd === "recuo") {
+            process.stdout.write(`${recuo(lerTexto(args[0]), lerTexto(args[1])) ? "sim" : "nao"}\n`);
+          } else if (cmd === "resposta") {
+            process.stdout.write(resposta(lerJson(args[0]) ?? {}, lerTexto(args[1]), args[2], process.env));
           } else {
-            console.error("uso: fsf-sessao.mjs resumo|erro <etapa> <arquivo> [mensagem]");
+            console.error("uso: fsf-sessao.mjs resumo|erro|decidir|pedido|recusa|recuo|resposta …");
             process.exit(2);
           }
           JS
+
+      - name: Pré-checagem
+        id: pre
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STORY_IN: ${{ github.event.inputs.story || github.event.issue.number }}
+          # dev (padrão, e o único pela label ready-for-dev) ou spec.
+          ETAPA_IN: ${{ github.event.inputs.etapa || 'dev' }}
+          FORCE: ${{ github.event.inputs.force || 'false' }}
+          SO_REVIEW: ${{ github.event.inputs.somente_review || 'false' }}
+          REPO: ${{ github.repository }}
+          EVENTO: ${{ github.event_name }}
+        run: |
+          if [ "$EVENTO" = "issue_comment" ] || [ "$EVENTO" = "pull_request_review_comment" ]; then
+            # Pedido por comentário. O texto do comentário só é lido pelo script, do arquivo do evento.
+            pr_num=$(jq -r '.issue.number // .pull_request.number' "$GITHUB_EVENT_PATH")
+            if ! [[ "$pr_num" =~ ^[0-9]+$ ]]; then echo "::error::Evento sem número de PR."; exit 1; fi
+            gh pr view "$pr_num" --repo "$REPO" --json number,state,headRefName,headRefOid,isCrossRepository > "$RUNNER_TEMP/pr.json" || echo null > "$RUNNER_TEMP/pr.json"
+            node "$RUNNER_TEMP/fsf-sessao.mjs" decidir "$GITHUB_EVENT_PATH" "$RUNNER_TEMP/pr.json" > "$RUNNER_TEMP/decisao.json"
+            acao=$(jq -r .acao "$RUNNER_TEMP/decisao.json")
+            tipo=$(jq -r .tipo "$RUNNER_TEMP/decisao.json")
+            comentario=$(jq -r .comentario "$RUNNER_TEMP/decisao.json")
+            echo "decisao=$RUNNER_TEMP/decisao.json" >> "$GITHUB_OUTPUT"
+            if [ "$tipo" = "review" ]; then reacao="repos/$REPO/pulls/comments/$comentario/reactions"; else reacao="repos/$REPO/issues/comments/$comentario/reactions"; fi
+            case "$acao" in
+              atender) ;;
+              responder)
+                echo "::notice::Pedido no PR #$pr_num não atendido: $(jq -r .motivo "$RUNNER_TEMP/decisao.json")"
+                node "$RUNNER_TEMP/fsf-sessao.mjs" recusa "$RUNNER_TEMP/decisao.json" > "$RUNNER_TEMP/recusa.md"
+                gh pr comment "$pr_num" --repo "$REPO" --body-file "$RUNNER_TEMP/recusa.md" || true
+                echo "skip=true" >> "$GITHUB_OUTPUT"; exit 0 ;;
+              *)
+                echo "Comentário ignorado: $(jq -r .motivo "$RUNNER_TEMP/decisao.json")."
+                echo "skip=true" >> "$GITHUB_OUTPUT"; exit 0 ;;
+            esac
+            STORY=$(jq -r .story "$RUNNER_TEMP/decisao.json")
+            ETAPA=$(jq -r .etapa "$RUNNER_TEMP/decisao.json")
+            branch=$(jq -r .branch "$RUNNER_TEMP/decisao.json")
+            gh api -X POST "$reacao" -f content=eyes > /dev/null || echo "::warning::Não consegui reagir ao comentário com 👀."
+            case "$ETAPA" in
+              dev) prefixo="feat/${STORY}-" ;;
+              spec) prefixo="docs/spec-${STORY}-" ;;
+              prototipo) prefixo="design/${STORY}-" ;;
+            esac
+            { echo "STORY=$STORY"; echo "ETAPA=$ETAPA"; echo "MODO=pedido"; } >> "$GITHUB_ENV"
+            { echo "skip=false"; echo "pr=$pr_num"; echo "branch=$branch"; echo "prefixo=$prefixo"; echo "sha=$(jq -r .sha "$RUNNER_TEMP/decisao.json")"; } >> "$GITHUB_OUTPUT"
+            echo "Pedido de mudança no PR #$pr_num ($branch): /fsf:$ETAPA $STORY --pedido."
+            exit 0
+          fi
+          STORY="$STORY_IN"
+          ETAPA="$ETAPA_IN"
+          if ! [[ "$STORY" =~ ^[0-9]+$ ]]; then echo "::error::Story inválida: '$STORY' (use o número da issue)."; exit 1; fi
+          case "$ETAPA" in
+            dev) prefixo="feat/${STORY}-" ;;
+            spec) prefixo="docs/spec-${STORY}-" ;;
+            *) echo "::error::Etapa inválida: '$ETAPA' (use dev ou spec)."; exit 1 ;;
+          esac
+          { echo "STORY=$STORY"; echo "ETAPA=$ETAPA"; echo "MODO=etapa"; } >> "$GITHUB_ENV"
+          echo "prefixo=$prefixo" >> "$GITHUB_OUTPUT"
+          open=$(gh pr list --repo "$REPO" --state open --json headRefName --jq ".[] | select(.headRefName | startswith(\"${prefixo}\")) | .headRefName" | head -n1)
+          if [ "$SO_REVIEW" = "true" ]; then
+            if [ -z "$open" ]; then echo "::error::Nenhum PR aberto para a story #${STORY}: não há o que revisar."; exit 1; fi
+            echo "Só o review do PR aberto ($open)."
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+            echo "so_review=true" >> "$GITHUB_OUTPUT"
+          elif [ -n "$open" ] && [ "$FORCE" != "true" ]; then
+            echo "::notice::Já existe um PR aberto para a story #${STORY} ($open). Nada a fazer (use force para rodar de novo, ou somente_review para revisar de novo)."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v5
+        if: steps.pre.outputs.skip != 'true'
+        with:
+          fetch-depth: 0
+          # Num pedido, o branch do PR (do próprio repo: a pré-checagem recusa fork). Fora dele, o branch padrão.
+          ref: ${{ steps.pre.outputs.branch }}
+          # O push do Mr. Whiz usa este token: com o token da pessoa, o push dispara o CI do PR.
+          token: ${{ secrets.FSF_WHIZ_TOKEN || github.token }}
+      - uses: actions/setup-node@v5
+        if: steps.pre.outputs.skip != 'true'
+        with:
+          node-version: 24
+          cache: npm
+      # A etapa spec não roda código do produto: sem npm ci nem navegador. O pedido roda (ele pode mexer nas telas).
+      - if: steps.pre.outputs.skip != 'true' && (env.ETAPA == 'dev' || env.MODO == 'pedido')
+        run: npm ci
+      - if: steps.pre.outputs.skip != 'true' && steps.pre.outputs.so_review != 'true' && (env.ETAPA == 'dev' || env.MODO == 'pedido')
+        run: npx playwright install --with-deps chromium
+      - name: Identidade do git
+        if: steps.pre.outputs.skip != 'true'
+        run: |
+          git config user.name "fsf-whiz[bot]"
+          git config user.email "fsf-whiz@users.noreply.github.com"
+
+      - name: Pedido para o modelo
+        # O texto do comentário vai para um arquivo que a skill lê (instrucoes/pedido-no-pr.md do plugin), sem passar
+        # pelo shell: o script lê o arquivo do evento. .fsf/ está no .gitignore do produto e fora do --paths do gate.
+        if: steps.pre.outputs.skip != 'true' && env.MODO == 'pedido'
+        run: |
+          mkdir -p .fsf
+          node "$RUNNER_TEMP/fsf-sessao.mjs" pedido "$GITHUB_EVENT_PATH" > .fsf/pedido.md
+          rm -f .fsf/resposta-pedido.md
 
       - name: Dev (/fsf:dev)
         id: dev
@@ -227,28 +438,32 @@ jobs:
           allowed_bots: github-actions
           plugin_marketplaces: https://github.com/alexandredavi/fantastic-software-factory.git
           plugins: fsf@fsf
-          prompt: "/fsf:dev ${{ env.STORY }}"
+          prompt: "/fsf:dev ${{ env.STORY }}${{ env.MODO == 'pedido' && ' --pedido' || '' }}"
           claude_args: --max-turns 120 --permission-mode acceptEdits --allowedTools "Bash(node:*),Bash(npm run:*),Bash(npm install --ignore-scripts --save-exact:*),Bash(npx shadcn@4.23.1 add:*),Bash(npx shadcn@4.23.1 view:*),Bash(npx shadcn@4.23.1 search:*),Bash(npx shadcn@4.23.1 info:*),Bash(npx playwright install chromium),Bash(git rm:*),Bash(git status:*),Bash(git rev-parse HEAD)"
 
       - name: Conferir o PR do dev
         # A claude-code-action termina "success" mesmo quando a sessão para sem abrir o PR (comando negado, story
         # que depende de outra ainda não implementada, erro). Sem o PR, o job fica vermelho aqui, com o motivo.
+        # No pedido, o PR já existia: aqui só se sabe se o dev empurrou algo (sem commit novo, os testes não rodam).
+        id: dev_pr
         if: always() && steps.pre.outcome == 'success' && steps.pre.outputs.skip != 'true' && steps.pre.outputs.so_review != 'true' && env.ETAPA == 'dev'
         env:
           GH_TOKEN: ${{ github.token }}
           SESSAO: ${{ steps.dev.outputs.execution_file }}
+          ANTES: ${{ steps.pre.outputs.sha }}
         run: |
           node "$RUNNER_TEMP/fsf-sessao.mjs" resumo dev "$SESSAO"
-          pr=$(gh pr list --state open --json headRefName --jq ".[] | select(.headRefName | startswith(\"feat/${STORY}-\")) | .headRefName" | head -n1 || true)
+          pr=$(gh pr list --state open --json headRefName,headRefOid --jq ".[] | select(.headRefName | startswith(\"feat/${STORY}-\")) | \"\(.headRefName) \(.headRefOid)\"" | head -n1 || true)
           if [ -z "$pr" ]; then
             node "$RUNNER_TEMP/fsf-sessao.mjs" erro dev "$SESSAO" "O /fsf:dev ${STORY} terminou sem abrir o PR feat/${STORY}-*: os testes e o review não rodam."
             exit 1
           fi
-          echo "PR do dev: $pr"
+          echo "PR do dev: ${pr%% *}"
+          if [ "${pr#* }" != "$ANTES" ]; then echo "mudou=true" >> "$GITHUB_OUTPUT"; else echo "mudou=false" >> "$GITHUB_OUTPUT"; fi
 
       - name: Testes de aceite (/fsf:testes)
         id: testes
-        if: steps.pre.outputs.skip != 'true' && steps.pre.outputs.so_review != 'true' && env.ETAPA == 'dev'
+        if: steps.pre.outputs.skip != 'true' && steps.pre.outputs.so_review != 'true' && env.ETAPA == 'dev' && (env.MODO != 'pedido' || steps.dev_pr.outputs.mudou == 'true')
         uses: anthropics/claude-code-action@v1
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -268,11 +483,88 @@ jobs:
           if [ ! -f "$RUNNER_TEMP/fsf-sessao.mjs" ]; then exit 0; fi
           node "$RUNNER_TEMP/fsf-sessao.mjs" resumo testes "$SESSAO"
 
+      # Pedido num PR de spec ou de protótipo. Os dois podem mexer nas telas (o pedido da spec pode voltar ao
+      # protótipo), por isso o allowedTools é o do protótipo: verificar, capturar as telas e o shadcn.
+      - name: Ajuste da spec (/fsf:spec --pedido)
+        id: ajuste_spec
+        if: steps.pre.outputs.skip != 'true' && env.ETAPA == 'spec' && env.MODO == 'pedido'
+        uses: anthropics/claude-code-action@v1
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ secrets.FSF_WHIZ_TOKEN || github.token }}
+          plugin_marketplaces: https://github.com/alexandredavi/fantastic-software-factory.git
+          plugins: fsf@fsf
+          prompt: "/fsf:spec ${{ env.STORY }} --pedido"
+          claude_args: --max-turns 100 --permission-mode acceptEdits --allowedTools "Bash(node:*),Bash(npm run:*),Bash(npx shadcn@4.23.1 add:*),Bash(npx shadcn@4.23.1 view:*),Bash(npx shadcn@4.23.1 search:*),Bash(npx shadcn@4.23.1 info:*),Bash(npx playwright install chromium),Bash(git rm:*),Bash(git status:*),Bash(git rev-parse HEAD)"
+
+      - name: Resumo do ajuste da spec
+        if: always() && steps.ajuste_spec.outcome != 'skipped'
+        env:
+          SESSAO: ${{ steps.ajuste_spec.outputs.execution_file }}
+        run: node "$RUNNER_TEMP/fsf-sessao.mjs" resumo spec "$SESSAO"
+
+      - name: Ajuste do protótipo (/fsf:prototipo --pedido)
+        id: ajuste_prototipo
+        if: steps.pre.outputs.skip != 'true' && env.ETAPA == 'prototipo' && env.MODO == 'pedido'
+        uses: anthropics/claude-code-action@v1
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ secrets.FSF_WHIZ_TOKEN || github.token }}
+          plugin_marketplaces: https://github.com/alexandredavi/fantastic-software-factory.git
+          plugins: fsf@fsf
+          prompt: "/fsf:prototipo ${{ env.STORY }} --pedido"
+          claude_args: --max-turns 100 --permission-mode acceptEdits --allowedTools "Bash(node:*),Bash(npm run:*),Bash(npx shadcn@4.23.1 add:*),Bash(npx shadcn@4.23.1 view:*),Bash(npx shadcn@4.23.1 search:*),Bash(npx shadcn@4.23.1 info:*),Bash(npx playwright install chromium),Bash(git rm:*),Bash(git status:*),Bash(git rev-parse HEAD)"
+
+      - name: Resumo do ajuste do protótipo
+        if: always() && steps.ajuste_prototipo.outcome != 'skipped'
+        env:
+          SESSAO: ${{ steps.ajuste_prototipo.outputs.execution_file }}
+        run: node "$RUNNER_TEMP/fsf-sessao.mjs" resumo prototipo "$SESSAO"
+
+      - name: O pedido mudou o PR?
+        # Sem commit novo (o pedido não pedia mudança, era ambíguo ou a sessão falhou), o CI, o review e o merge
+        # não rodam de novo: a resposta no PR explica.
+        id: mudou
+        if: always() && steps.pre.outcome == 'success' && steps.pre.outputs.skip != 'true' && env.MODO == 'pedido'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ steps.pre.outputs.pr }}
+          ANTES: ${{ steps.pre.outputs.sha }}
+        run: |
+          agora=$(gh pr view "$PR" --json headRefOid --jq .headRefOid || true)
+          if [ -n "$agora" ] && [ "$agora" != "$ANTES" ]; then mudou=true; else mudou=false; fi
+          echo "mudou=$mudou" >> "$GITHUB_OUTPUT"
+          echo "Commit do PR antes: ${ANTES:0:7}; agora: ${agora:0:7} (mudou: $mudou)."
+
+      - name: A spec mudou depois da aprovação?
+        # Um pedido que volta a uma etapa já aprovada registra a mudança em "Alterações depois da aprovação" na spec
+        # do PR. Com a seção nova ou com entrada nova neste PR, o merge automático não roda e a resposta do pedido
+        # avisa que o merge aprova também essa mudança. Shell e o script do job, sem modelo.
+        id: recuo
+        if: always() && steps.pre.outcome == 'success' && steps.pre.outputs.skip != 'true' && (env.ETAPA == 'dev' || env.MODO == 'pedido')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREFIXO: ${{ steps.pre.outputs.prefixo }}
+          BASE: ${{ github.event.repository.default_branch }}
+        run: |
+          branch=$(gh pr list --state open --json headRefName --jq ".[] | select(.headRefName | startswith(\"${PREFIXO}\")) | .headRefName" | head -n1 || true)
+          if [ -z "$branch" ]; then echo "recuo=nao" >> "$GITHUB_OUTPUT"; exit 0; fi
+          git fetch --quiet origin "+refs/heads/$branch:refs/remotes/origin/$branch" "+refs/heads/$BASE:refs/remotes/origin/$BASE"
+          spec=$(git ls-tree -r --name-only "origin/$branch" -- docs/specs | grep -E "^docs/specs/${STORY}-[^/]*\.md$" | head -n1 || true)
+          if [ -z "$spec" ]; then echo "recuo=nao" >> "$GITHUB_OUTPUT"; exit 0; fi
+          git show "origin/$branch:$spec" > "$RUNNER_TEMP/spec-pr.md"
+          git show "origin/$BASE:$spec" > "$RUNNER_TEMP/spec-base.md" 2>/dev/null || : > "$RUNNER_TEMP/spec-base.md"
+          recuo=$(node "$RUNNER_TEMP/fsf-sessao.mjs" recuo "$RUNNER_TEMP/spec-base.md" "$RUNNER_TEMP/spec-pr.md")
+          echo "recuo=$recuo" >> "$GITHUB_OUTPUT"
+          echo "$spec: alterações depois da aprovação neste PR: $recuo."
+
       - name: Spec técnica (/fsf:spec)
         # Ninguém responde no CI: a spec segue as recomendações e registra cada escolha em "Decisões e riscos"
         # (a skill sabe que roda no Mr. Whiz pelo status.mjs). Ela abre o PR docs/spec-N-* pelo gate.mjs.
         id: spec
-        if: steps.pre.outputs.skip != 'true' && steps.pre.outputs.so_review != 'true' && env.ETAPA == 'spec'
+        if: steps.pre.outputs.skip != 'true' && steps.pre.outputs.so_review != 'true' && env.ETAPA == 'spec' && env.MODO != 'pedido'
         uses: anthropics/claude-code-action@v1
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -287,11 +579,12 @@ jobs:
       - name: PR da spec
         id: spec_pr
         # Como no dev: a spec que termina sem o PR deixa o job vermelho, com o motivo dado pelo modelo.
-        if: always() && steps.pre.outcome == 'success' && steps.pre.outputs.skip != 'true' && env.ETAPA == 'spec'
+        if: always() && steps.pre.outcome == 'success' && steps.pre.outputs.skip != 'true' && env.ETAPA == 'spec' && (env.MODO != 'pedido' || steps.mudou.outputs.mudou == 'true')
         env:
           GH_TOKEN: ${{ github.token }}
           PREFIXO: ${{ steps.pre.outputs.prefixo }}
-          SESSAO: ${{ steps.spec.outputs.execution_file }}
+          SESSAO: ${{ steps.spec.outputs.execution_file || steps.ajuste_spec.outputs.execution_file }}
+          # No pedido, o resumo da sessão já saiu logo depois dela ("Resumo do ajuste da spec").
           SPEC_RODOU: ${{ steps.spec.outcome }}
         run: |
           if [ "$SPEC_RODOU" != "skipped" ]; then node "$RUNNER_TEMP/fsf-sessao.mjs" resumo spec "$SESSAO"; fi
@@ -305,7 +598,7 @@ jobs:
 
       - name: Esperar o CI do PR
         id: pr
-        if: steps.pre.outputs.skip != 'true' && env.ETAPA == 'dev'
+        if: steps.pre.outputs.skip != 'true' && env.ETAPA == 'dev' && (env.MODO != 'pedido' || steps.mudou.outputs.mudou == 'true')
         # O review só roda depois que o CI do commit do PR termina (verde ou vermelho: o review relata).
         # github.token (actions: write no job) lê as execuções também em repo privado.
         env:
@@ -367,15 +660,19 @@ jobs:
         # bloqueia=nao; o CI desse commit terminou verde; o PR está aberto, não é rascunho e não tem fsf:segurar.
         # O merge usa o token da pessoa: um merge pelo GITHUB_TOKEN não dispararia o fsf-gates, o CI da main nem
         # o release-please. --match-head-commit garante que o commit mergeado é o que foi revisado.
-        # Nunca na etapa spec: o merge do PR da spec é o gate humano.
+        # Nunca na etapa spec: o merge do PR da spec é o gate humano. Nunca num PR que mudou o que já estava aprovado
+        # ("Alterações depois da aprovação" novas na spec): esse merge aprova também a mudança, e é da pessoa.
+        id: merge
         if: steps.pre.outputs.skip != 'true' && env.ETAPA == 'dev' && steps.pr.outputs.number != '' && vars.FSF_AUTOMERGE == 'dev'
         env:
           GH_TOKEN: ${{ github.token }}
           MERGE_TOKEN: ${{ secrets.FSF_WHIZ_TOKEN }}
           PR: ${{ steps.pr.outputs.number }}
           INICIO: ${{ steps.pr.outputs.inicio_review }}
+          RECUO: ${{ steps.recuo.outputs.recuo }}
         run: |
-          resumo() { echo "$1"; printf '## Merge automático\n\n%s\n' "$1" >> "$GITHUB_STEP_SUMMARY"; }
+          resumo() { echo "$1"; echo "texto=$1" >> "$GITHUB_OUTPUT"; printf '## Merge automático\n\n%s\n' "$1" >> "$GITHUB_STEP_SUMMARY"; }
+          if [ "$RECUO" != "nao" ]; then resumo "Não mergeado: o PR #$PR muda o que já tinha sido aprovado (Alterações depois da aprovação, na spec) ou não deu para conferir. O merge é da pessoa."; exit 0; fi
           if [ -z "$MERGE_TOKEN" ]; then resumo "Não mergeado: falta o FSF_WHIZ_TOKEN (um merge pelo GITHUB_TOKEN não dispara o fsf-gates, o CI da main nem o release-please)."; exit 0; fi
           info=$(gh pr view "$PR" --json state,isDraft,headRefOid,labels,reviews)
           state=$(jq -r .state <<<"$info")
@@ -390,6 +687,42 @@ jobs:
           if [ "$ci" != "completed/success" ]; then resumo "Não mergeado: o CI do commit ${sha:0:7} não está verde ($ci)."; exit 0; fi
           GH_TOKEN="$MERGE_TOKEN" gh pr merge "$PR" --squash --match-head-commit "$sha"
           resumo "PR #$PR mergeado (squash do commit ${sha:0:7}): review sem bloqueio e CI verde."
+
+      - name: Responder o pedido
+        # Sempre que um pedido foi aceito, mesmo com erro: o que mudou (a resposta que a skill escreveu em
+        # .fsf/resposta-pedido.md) ou o erro e o motivo, mais a tabela dos passos. Pelo GITHUB_TOKEN: a resposta não
+        # dispara este workflow de novo, e começa com "**Mr. Whiz**", nunca com "/whiz".
+        if: always() && steps.pre.outcome == 'success' && steps.pre.outputs.skip != 'true' && env.MODO == 'pedido'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          DECISAO: ${{ steps.pre.outputs.decisao }}
+          PR: ${{ steps.pre.outputs.pr }}
+          S_DEV: ${{ steps.dev.outputs.execution_file }}
+          S_SPEC: ${{ steps.ajuste_spec.outputs.execution_file }}
+          S_PROTOTIPO: ${{ steps.ajuste_prototipo.outputs.execution_file }}
+          O_DEV: ${{ steps.dev.outcome }}
+          O_SPEC: ${{ steps.ajuste_spec.outcome }}
+          O_PROTOTIPO: ${{ steps.ajuste_prototipo.outcome }}
+          R_TESTES: ${{ steps.testes.outcome }}
+          R_REVIEW: ${{ steps.review.outcome }}
+          R_MUDOU: ${{ steps.mudou.outputs.mudou }}
+          R_RECUO: ${{ steps.recuo.outputs.recuo }}
+          R_MERGE: ${{ steps.merge.outputs.texto }}
+          R_JOB: ${{ job.status }}
+          R_RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          case "$ETAPA" in
+            dev) sessao="$S_DEV"; export R_AJUSTE="$O_DEV" ;;
+            spec) sessao="$S_SPEC"; export R_AJUSTE="$O_SPEC" ;;
+            *) sessao="$S_PROTOTIPO"; export R_AJUSTE="$O_PROTOTIPO" ;;
+          esac
+          node "$RUNNER_TEMP/fsf-sessao.mjs" resposta "$DECISAO" .fsf/resposta-pedido.md "$sessao" > "$RUNNER_TEMP/resposta.md"
+          tipo=$(jq -r .tipo "$DECISAO")
+          comentario=$(jq -r .comentario "$DECISAO")
+          # Comentário numa linha do diff: a resposta vai na mesma conversa. Senão (ou se falhar), no PR.
+          if [ "$tipo" = "review" ] && gh api -X POST "repos/$REPO/pulls/$PR/comments/$comentario/replies" -F "body=@$RUNNER_TEMP/resposta.md" > /dev/null; then exit 0; fi
+          gh pr comment "$PR" --repo "$REPO" --body-file "$RUNNER_TEMP/resposta.md"
 
       # Diário da fábrica: cada etapa registra o que aconteceu. Daqui o token do Mr. Whiz não alcança o repo da
       # fábrica, então o diário fica em .fsf/diario/pendentes/ e sobe como artifact (o /fsf:retro lê).

@@ -33,13 +33,14 @@ Os comandos ficam sob o namespace do plugin: `/fsf:status`, `/fsf:discovery` etc
 | `/fsf:review` | Revisão numa sessão nova, sem contexto de quem escreveu, com o checklist do revisor (spec × código, dados, segurança, testes, DS, consistência com o código que já existe) + CI e rastreabilidade; achado Importante vira issue; fecha com um veredito de máquina (`bloqueia=sim/nao`). Com o Mr. Whiz, roda no Actions; o merge é seu ou, com `FSF_AUTOMERGE=dev`, do Mr. Whiz | Comentário de review no PR |
 | `/fsf:deploy` | Migração do banco no build da Vercel (só com `FSF_MIGRATE=1`), runbook, estado dos deploys e rollback | `docs/deploy.md` |
 | `/fsf:release` | release-please: versão e changelog em PT-BR a partir dos títulos dos PRs; o merge do Release PR é seu | `CHANGELOG.md` + tag |
-| `/fsf:whiz` | Mr. Whiz, o piloto automático no GitHub Actions. Merge do protótipo → spec + parecer (o merge da spec é seu; `FSF_WHIZ_SPEC=manual` desliga). Merge da spec → dev, testes e review, e o merge com `FSF_AUTOMERGE=dev`. Cada etapa numa sessão nova | `.github/workflows/fsf-whiz.yml` |
+| `/fsf:whiz` | Mr. Whiz, o piloto automático no GitHub Actions. Merge do protótipo → spec + parecer (o merge da spec é seu; `FSF_WHIZ_SPEC=manual` desliga). Merge da spec → dev, testes e review, e o merge com `FSF_AUTOMERGE=dev`. Comentário `/whiz <o que mudar>` num PR da story → ajuste no mesmo PR, review de novo e resposta. Cada etapa numa sessão nova | `.github/workflows/fsf-whiz.yml` |
 | `/fsf:status` | Status: o que está em cada etapa e o próximo passo | — |
 | `/fsf:retro` | Roda **no repo da fábrica**: lê o diário das execuções, agrupa os problemas recorrentes e abre um PR com as correções, cada uma com prova (teste ou eval) | PR no repo `alexandredavi/fantastic-software-factory` |
 
 ## Como funciona
 
 - **Todo artefato entra por PR.** O merge é o gate humano; a fábrica aplica a label e move o card no GitHub Projects.
+- **Mudança se pede no próprio PR.** Com o Mr. Whiz instalado, quem tem escrita no repo comenta `/whiz <o que mudar>` no PR do protótipo, da spec ou do código, sem abrir o Claude. O Mr. Whiz reage com 👀, ajusta no mesmo branch, roda os testes e o review de novo e responde no PR. Se o pedido muda o que já foi aprovado (outra tela, outra regra, um critério de aceite), ele volta à etapa no mesmo PR e registra a mudança em "Alterações depois da aprovação" na spec: nada muda em silêncio, o review avisa que o merge aprova também essa mudança, e esse merge é sempre seu.
 - **Critérios de aceite têm ID** (`AC-12.1`) e cada um precisa de um teste. O CI falha se algum ficar descoberto.
 - **O Design System é imposto**: lint barra estilos crus e o review checa o uso de componentes.
 - **A arquitetura é imposta**: o lint barra import fora da camada (domínio sem framework e com o `db` por parâmetro; banco só no domínio), `eslint-disable` não tem efeito em `src/`, o CI barra migração destrutiva e regra de negócio da spec sem teste de unidade, e `docs/arquitetura.md` guarda os padrões que a spec cria e o review cobra.

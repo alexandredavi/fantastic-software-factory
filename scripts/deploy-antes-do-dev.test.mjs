@@ -126,3 +126,15 @@ test("db: o comentário do getDb diz que o Development aponta para o vercel-dev,
   assert.doesNotMatch(db, /URL da PRODUÇÃO/);
 });
 
+test("runbook e skills: a detecção do banco do Storage e o aviso de limite estão documentados", () => {
+  const diag = secao(read("templates/deploy.md"), "Diagnóstico");
+  assert.match(diag, /\/v1\/storage\/stores/);
+  assert.match(diag, /Billed via Vercel/);
+  assert.match(diag, /\*\*Aviso de limite de branches\*\*[^\n]*7 PRs abertos/);
+  const deploy = read("skills/deploy/SKILL.md");
+  assert.match(deploy, /`storage\.vercelManaged` não vazio → \*\*o banco é o do Storage da Vercel\*\*/);
+  assert.match(deploy, /`storage\.checked: false`/);
+  const status = read("skills/status/SKILL.md");
+  assert.match(status, /`avisos` — avisos que \*\*não bloqueiam\*\*/);
+});
+

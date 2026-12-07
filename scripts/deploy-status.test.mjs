@@ -1,7 +1,7 @@
 // Formatos reais da integração da Vercel, observados no dry-run da F6 (commit status "Vercel" + comentário do bot).
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deployStatus } from "./deploy-status.mjs";
@@ -17,6 +17,8 @@ beforeEach(() => {
   process.env.FSF_FAKE_GH = join(mkdtempSync(join(tmpdir(), "fsf-ghlog-")), "gh.log");
   delete process.env.FSF_FAKE_GH_API;
   delete process.env.FSF_FAKE_GH_PRS;
+  // CLI da Vercel falsa: sem store nenhum (os testes nunca chamam a CLI de verdade).
+  process.env.FSF_FAKE_VERCEL = JSON.stringify({ "/v1/storage/stores": { stores: [] } });
 });
 
 test("produção pelo status Vercel da main; preview pelo status do head e URL do comentário do bot", () => {
@@ -81,3 +83,68 @@ test("Neon-Managed: avisa quando o GitHub não apaga o branch no merge (a limpez
   assert.equal(r.apagaBranchNoMerge, null);
   assert.deepEqual(r.notes, []);
 });
+
+// Retro do Lida (2026-12-07): o banco de produção nasceu pelo Storage da Vercel e ninguém percebeu até os previews
+// falharem. Formato real de /v1/storage/stores (CLI 54.15.1, observado no time do Lida, sem os secrets): o banco do
+// Storage é um store "integration" com product.slug "neon" e capabilities.billable ("Billed via Vercel"); a integração
+// Neon-Managed não aparece nessa lista.
+const storeNeon = (name, projects) => ({
+  id: `store_${name}`, type: "integration", name, billingState: "active", status: "available", ownership: "owned",
+  capabilities: { billable: true, secretsSync: true, projects: true },
+  metadata: { region: "gru1", auth: true },
+  secrets: [{ name: "DATABASE_URL", tokenSetKey: "DATABASE_URL", length: 105 }],
+  externalResourceId: "small-queen-00000000", externalResourceStatus: "ready",
+  product: { id: "iap_x", name: "Neon", slug: "neon", integration: { id: "oac_x", name: "Neon", slug: "neon" } },
+  projectsMetadata: projects.map(([projectId, name]) => ({ id: `spc_${name}`, projectId, name, environments: ["production", "preview", "development"], envVarPrefix: null })),
+});
+const rotasProd = JSON.stringify({ "repos/{owner}/{repo}/commits/main/status": { statuses: [vercel("success", "PROD")] }, "repos/{owner}/{repo}": { delete_branch_on_merge: true } });
+
+test("Lida: banco do Storage da Vercel ligado ao projeto → aviso para trocar para a Neon-Managed, só com nomes", () => {
+  process.env.FSF_FAKE_GH_API = rotasProd;
+  process.env.FSF_FAKE_VERCEL = JSON.stringify({
+    "/v1/storage/stores": { stores: [storeNeon("neon-pink-school", [["prj_lida", "lida"]]), storeNeon("outro-db", [["prj_outro", "outro"]]), { ...storeNeon("blob", [["prj_lida", "lida"]]), product: { name: "Blob", slug: "blob" } }] },
+  });
+  const dir = repo();
+  writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "lida", scripts: { build: "node scripts/fsf/migrate.mjs && next build" } }));
+  const r = deployStatus({ cwd: dir });
+  assert.deepEqual(r.storage, { checked: true, vercelManaged: [{ name: "neon-pink-school", product: "Neon", projects: ["lida"] }] });
+  assert.equal(r.notes.length, 1);
+  assert.match(r.notes[0], /O banco é o do Storage da Vercel \(neon-pink-school, "Billed via Vercel"\): troque para a Neon-Managed/);
+  assert.match(r.notes[0], /Produto que já usa o banco do Storage da Vercel/);
+  // Nunca vaza segredo nem nome de variável do store.
+  assert.doesNotMatch(JSON.stringify(r), /DATABASE_URL|small-queen|postgres/i);
+});
+
+test("Lida: o projeto também é achado pelo link local (.vercel/project.json), e o time vai na consulta", () => {
+  process.env.FSF_FAKE_GH_API = rotasProd;
+  process.env.FSF_FAKE_VERCEL = JSON.stringify({ "/v1/storage/stores?teamId=team_abc123": { stores: [storeNeon("neon-x", [["prj_123", "nome-na-vercel"]])] } });
+  const dir = repo();
+  mkdirSync(join(dir, ".vercel"));
+  writeFileSync(join(dir, ".vercel/project.json"), JSON.stringify({ projectId: "prj_123", orgId: "team_abc123" }));
+  const r = deployStatus({ cwd: dir });
+  assert.equal(r.storage.vercelManaged[0].name, "neon-x");
+});
+
+test("Lida: banco do Storage desconectado (projectsMetadata vazio) ou Neon-Managed → sem aviso", () => {
+  process.env.FSF_FAKE_GH_API = rotasProd;
+  process.env.FSF_FAKE_VERCEL = JSON.stringify({ "/v1/storage/stores": { stores: [storeNeon("neon-pink-school", [])] } });
+  const r = deployStatus({ cwd: repo() });
+  assert.deepEqual(r.storage, { checked: true, vercelManaged: [] });
+  assert.deepEqual(r.notes, []);
+});
+
+test("Lida: sem a CLI da Vercel (ou sem login), diz que não conferiu, sem falhar", () => {
+  process.env.FSF_FAKE_GH_API = rotasProd;
+  process.env.FSF_FAKE_VERCEL = JSON.stringify({ "/v1/storage/stores": { erro: "Error: No existing credentials found. Please run `vercel login`" } });
+  let r = deployStatus({ cwd: repo() });
+  assert.equal(r.ok, true);
+  assert.equal(r.storage.checked, false);
+  assert.match(r.notes[0], /não deu para conferir pela CLI da Vercel/);
+  assert.match(r.notes[0], /vercel login/);
+
+  process.env.FSF_FAKE_VERCEL = "{}";
+  r = deployStatus({ cwd: repo() });
+  assert.equal(r.ok, true);
+  assert.equal(r.storage.checked, false);
+});
+

@@ -495,3 +495,57 @@ test("Lida: nextStep chamado sem artifacts.deploy (formato antigo) não cobra o 
   const a = { discovery: { merged: true }, app: { merged: true }, prd: { merged: true }, backlog: { merged: true }, designSystem: { merged: true } };
   assert.equal(nextStep(a, [{ number: 10, stage: "ready-for-dev" }], true).command, "/fsf:dev 10");
 });
+
+// Retro do Lida (2026-12-07): o plano gratuito do Neon tem 10 branches; produção e vercel-dev ficam com 2, e cada PR
+// aberto tem o seu preview/*. Aviso no status (não bloqueia), só com o gh.
+const prAberto = (n, extra = {}) => ({ number: n, url: `u${n}`, headRefName: `feat/${n}-x`, body: "", files: [], ...extra });
+
+test("Neon: com 7 PRs abertos ou mais, o status avisa do limite de branches, sem mudar o próximo passo", async () => {
+  const { PRS_ABERTOS_AVISO, NEON_BRANCHES_GRATIS, NEON_BRANCHES_FIXOS } = await import("./status.mjs");
+  assert.equal(PRS_ABERTOS_AVISO, NEON_BRANCHES_GRATIS - NEON_BRANCHES_FIXOS - 1);
+  assert.equal(PRS_ABERTOS_AVISO, 7);
+  const seis = collect(repo({ files: ALL, gh: { issues: [story(10, [], "CLOSED")], prs: [1, 2, 3, 4, 5, 6].map((n) => prAberto(n)), closedPrs: [], branches: ["main"] } }));
+  assert.deepEqual(seis.avisos, []);
+  assert.equal(seis.neon.prsAbertos, 6);
+
+  const prs = [1, 2, 3, 4, 5, 6, 7].map((n) => prAberto(n));
+  const sete = collect(repo({ files: ALL, gh: { issues: [story(10, [], "CLOSED")], prs, closedPrs: [], branches: ["main"] } }));
+  assert.equal(sete.avisos.length, 1);
+  assert.match(sete.avisos[0], /^7 PRs abertos/);
+  assert.match(sete.avisos[0], /Resource provisioning failed/);
+  assert.equal(sete.next.command, "/fsf:release", "o aviso não bloqueia");
+
+  // PR de fork não ganha preview com banco: não conta.
+  const fork = collect(repo({ files: ALL, gh: { issues: [], prs: [...prs.slice(0, 6), prAberto(8, { isCrossRepository: true })], closedPrs: [], branches: [] } }));
+  assert.deepEqual(fork.avisos, []);
+});
+
+test("Neon: PR fechado com o branch ainda no GitHub segura o preview/* para sempre → aviso com a lista", () => {
+  const gh = {
+    issues: [story(10, [], "CLOSED")],
+    prs: [prAberto(20, { headRefName: "feat/20-aberto" })],
+    closedPrs: [
+      { number: 11, headRefName: "feat/11-sem-merge" },
+      { number: 12, headRefName: "feat/12-apagado" },
+      { number: 13, headRefName: "feat/20-aberto" }, // reaberto noutro PR: o branch é do PR aberto
+      { number: 14, headRefName: "main" },
+      { number: 15, headRefName: "patch-1", isCrossRepository: true },
+    ],
+    branches: ["main", "feat/11-sem-merge", "feat/20-aberto", "patch-1"],
+  };
+  const s = collect(repo({ files: ALL, gh }));
+  assert.deepEqual(s.neon.branchesOrfaos, [{ pr: 11, branch: "feat/11-sem-merge" }]);
+  assert.equal(s.avisos.length, 1);
+  assert.match(s.avisos[0], /#11 \(feat\/11-sem-merge\)/);
+  assert.match(s.avisos[0], /Delete branch/);
+});
+
+test("Neon: sem o /fsf:deploy (sem banco nos previews) ou sem ler os branches, não avisa", () => {
+  const prs = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => prAberto(n));
+  const semDeploy = collect(repo({ files: DS, gh: { issues: [], prs, closedPrs: [{ number: 9, headRefName: "x" }], branches: ["x"] } }));
+  assert.equal(semDeploy.neon, null);
+  assert.deepEqual(semDeploy.avisos, []);
+  const semBranches = collect(repo({ files: ALL, gh: { issues: [], prs: [], closedPrs: [{ number: 9, headRefName: "x" }] } }));
+  assert.equal(semBranches.neon.branchesOrfaos, null);
+  assert.deepEqual(semBranches.avisos, []);
+});

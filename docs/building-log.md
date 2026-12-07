@@ -762,3 +762,12 @@ No `lida`, o `/fsf:dev` da primeira story com login (#10) precisou de banco em p
 
 Prova: `deploy-antes-do-dev.test.mjs`, os dois últimos testes.
 
+**Para não voltar a acontecer** (pedido depois da troca, com o aval do dono do produto):
+
+| Problema | Correção | Prova |
+|---|---|---|
+| Nada conferia se a pessoa seguiu o runbook: quem cria o banco pela aba *Storage* volta a ter branches de preview que nunca somem | `deploy-status.mjs` (`/fsf:deploy status` e o passo 4 da instalação): `storage`, lido com `vercel api /v1/storage/stores` (com `MSYS_NO_PATHCONV=1`). Um store com produto `neon` ligado ao projeto (pelo `.vercel/project.json`, o nome do `package.json` ou o do repo) é o banco "Billed via Vercel", e vira uma nota para trocar para a Neon-Managed. A Neon-Managed não aparece nessa lista (conferido no time do Lida: só os dois bancos do Storage, `neon-pink-school` já desconectado). Só leitura e só nomes; sem a CLI ou sem login, `checked: false` e uma nota, sem falhar | `deploy-status.test.mjs`, testes "Lida: …", com o formato real do store (sem os secrets) |
+| O limite de 10 branches só aparecia quando o preview já falhava | `status.mjs`: `neon` e `avisos` (só com o `/fsf:deploy` instalado). Com `PRS_ABERTOS_AVISO` = 10 − 2 (produção e `vercel-dev`) − 1 de folga = 7 PRs abertos do próprio repo, avisa; e lista os PRs fechados cujo branch ainda existe no GitHub, que seguram o `preview/*` para sempre. Só `gh` (PRs fechados e `repos/{owner}/{repo}/branches`), sem chave do Neon. É aviso, não muda o `next` | `status.test.mjs`, testes "Neon: …" |
+
+**Não feito:** a detecção do banco do Storage roda só no `/fsf:deploy`, não no `/fsf:status` nem no Mr. Whiz: chamar a CLI da Vercel em todo status deixaria o comando lento e dependente de um login que o GitHub Actions não tem. O formato de `projectsMetadata` com um projeto ligado não foi visto ao vivo (o banco do Lida já estava desconectado); a busca aceita `projectId`/`id` e `name`/`projectName`.
+

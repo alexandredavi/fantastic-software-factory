@@ -12,7 +12,12 @@
 // apagaBranchNoMerge = o GitHub apaga o branch no merge? A integração Neon-Managed só apaga o branch do
 // preview no Neon quando o branch do Git some; sem isso, o plano gratuito chega ao limite de branches.
 // null = não deu para ler (sem permissão de admin no repo, por exemplo).
+// storage = o banco de produção é o do Storage da Vercel (Neon Vercel-Managed, "Billed via Vercel")? Lido com a CLI
+// da Vercel (`vercel api /v1/storage/stores`), só leitura e só nomes: nunca imprime URL de banco nem valor de variável.
+// A integração Neon-Managed (conta do Neon ligada) não aparece nessa lista; um store com produto "neon" ligado ao
+// projeto é o banco do Storage, cujos branches preview/* nunca são apagados (retro do Lida, 2026-12-07).
 
+import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -42,6 +47,56 @@ export function previewUrl(cwd, pr) {
   return null;
 }
 
+/**
+ * CLI da Vercel (só `vercel api`, leitura). FSF_FAKE_VERCEL (testes) = JSON { "<endpoint>": resposta | { "erro": "…" } }.
+ * MSYS_NO_PATHCONV=1: no Git Bash do Windows, sem isso o /v1/... vira um caminho do Windows.
+ */
+export function vercelApi(cwd, endpoint) {
+  const fake = process.env.FSF_FAKE_VERCEL;
+  if (fake !== undefined) {
+    const r = JSON.parse(fake || "{}")[endpoint];
+    if (r === undefined) return { ok: false, err: "vercel: command not found" };
+    return r?.erro ? { ok: false, err: r.erro } : { ok: true, data: r };
+  }
+  // No Windows a CLI é um vercel.cmd, que só roda pelo shell: a linha vai inteira (o endpoint é montado aqui, sem
+  // entrada de fora além de um teamId já validado).
+  const win = process.platform === "win32";
+  const p = spawnSync(win ? `vercel api ${endpoint} --raw` : "vercel", win ? [] : ["api", endpoint, "--raw"], {
+    cwd, encoding: "utf8", timeout: 60000, env: { ...process.env, MSYS_NO_PATHCONV: "1" },
+    stdio: ["ignore", "pipe", "pipe"], shell: win,
+  });
+  if (p.status !== 0) return { ok: false, err: (p.stderr || p.error?.message || "vercel api falhou").trim().split("\n").pop() };
+  try { return { ok: true, data: JSON.parse(p.stdout) }; } catch { return { ok: false, err: "resposta da Vercel não é JSON" }; }
+}
+
+/** Nomes pelos quais o projeto da Vercel pode aparecer: o link local (.vercel/project.json), o package.json e o repo. */
+function projetoVercel(cwd, repoName) {
+  const ler = (p) => { try { return JSON.parse(readFileSync(join(cwd, p), "utf8")); } catch { return null; } };
+  const link = ler(".vercel/project.json");
+  const nomes = new Set([link?.projectName, ler("package.json")?.name, repoName].filter(Boolean));
+  const ids = new Set([link?.projectId].filter(Boolean));
+  const teamId = /^team_[A-Za-z0-9]+$/.test(link?.orgId ?? "") ? link.orgId : null;
+  return { nomes, ids, teamId };
+}
+
+/**
+ * O banco do projeto é o do Storage da Vercel? Só leitura e só nomes.
+ * → { checked: true, vercelManaged: [{ name, product, projects }] } ou { checked: false, reason }.
+ */
+export function storageCheck(cwd, repoName = null) {
+  const { nomes, ids, teamId } = projetoVercel(cwd, repoName);
+  const r = vercelApi(cwd, `/v1/storage/stores${teamId ? `?teamId=${teamId}` : ""}`);
+  if (!r.ok) return { checked: false, reason: `não deu para conferir pela CLI da Vercel (${r.err}): rode \`vercel login\` e /fsf:deploy status de novo` };
+  const stores = Array.isArray(r.data) ? r.data : r.data?.stores ?? [];
+  const neon = (s) => [s.product?.slug, s.product?.integration?.slug, s.product?.name].some((x) => /neon/i.test(x ?? ""));
+  const projetos = (s) => (s.projectsMetadata ?? []).map((m) => ({ id: m.projectId ?? m.id ?? null, name: m.name ?? m.projectName ?? null }));
+  const doProjeto = (s) => projetos(s).some((m) => ids.has(m.id) || nomes.has(m.name));
+  const vercelManaged = stores
+    .filter((s) => neon(s) && doProjeto(s))
+    .map((s) => ({ name: s.name ?? s.id, product: s.product?.name ?? "Neon", projects: projetos(s).map((m) => m.name).filter(Boolean) }));
+  return { checked: true, vercelManaged };
+}
+
 export function deployStatus(opts = {}) {
   const cwd = resolve(opts.cwd ?? process.cwd());
   const notes = [];
@@ -50,9 +105,16 @@ export function deployStatus(opts = {}) {
   const buildMigrates = build.includes("scripts/fsf/migrate.mjs");
   if (!buildMigrates) notes.push("O build ainda não migra o banco: rode /fsf:deploy para instalar a migração no build.");
 
-  const repo = gh(cwd, "repo", "view", "--json", "defaultBranchRef");
+  const repo = gh(cwd, "repo", "view", "--json", "defaultBranchRef,name");
+  const repoName = repo.ok ? JSON.parse(repo.out || "{}").name ?? null : null;
+  const storage = storageCheck(cwd, repoName);
+  if (!storage.checked) notes.push(`Banco do Storage da Vercel: ${storage.reason}.`);
+  for (const s of storage.vercelManaged ?? []) {
+    notes.push(`O banco é o do Storage da Vercel (${s.name}, "Billed via Vercel"): troque para a Neon-Managed (veja "Produto que já usa o banco do Storage da Vercel" no docs/deploy.md). Nele, os branches preview/* do Neon nunca são apagados, e o plano gratuito acaba depois de alguns PRs ("Resource provisioning failed").`);
+  }
+
   if (!repo.ok) {
-    return { ok: true, github: "indisponível (sem remoto ou gh sem login)", vercel: "desconhecido", production: null, previews: [], buildMigrates, notes };
+    return { ok: true, github: "indisponível (sem remoto ou gh sem login)", vercel: "desconhecido", production: null, previews: [], buildMigrates, storage, notes };
   }
   const main = JSON.parse(repo.out || "{}").defaultBranchRef?.name ?? "main";
 
@@ -74,7 +136,7 @@ export function deployStatus(opts = {}) {
   }
   const connected = Boolean(prodStatus) || previews.some((p) => p.state !== "sem deploy");
   if (!connected) notes.push("Nenhum deploy da Vercel reportado no GitHub: importe o repo em vercel.com/new (veja docs/deploy.md). Commits anteriores à conexão não têm deploy.");
-  return { ok: true, github: "ok", vercel: connected ? "conectada" : "não conectada", production, previews, buildMigrates, apagaBranchNoMerge, notes };
+  return { ok: true, github: "ok", vercel: connected ? "conectada" : "não conectada", production, previews, buildMigrates, apagaBranchNoMerge, storage, notes };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

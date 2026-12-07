@@ -109,6 +109,7 @@ stateDiagram-v2
 - **Ep12 ("Mr. Whiz"):** dev, testes e review migram para GitHub Actions com a Claude Code Action, disparados pela label `ready-for-dev`.
 - **Mr. Whiz v8 (merge automático, opcional):** com a variável `FSF_AUTOMERGE=dev`, o gate de código passa para a IA. O Mr. Whiz mergeia o PR da story num passo de shell (o modelo nunca recebe `gh pr merge`) quando o review **daquele job**, para o commit atual, termina com `bloqueia=nao` e o CI desse commit está verde. A label `fsf:segurar` segura um PR. Os outros gates, inclusive o da spec, continuam humanos.
 - **Mr. Whiz v9 (spec pelo Mr. Whiz, ligada por padrão):** o merge do protótipo também dispara o Mr. Whiz, na etapa `spec`: ele roda `/fsf:spec` e o parecer do `/fsf:review` no PR da spec. O Mr. Whiz **nunca** mergeia esse PR (o passo de merge só existe na etapa `dev`): o gate da spec continua humano. Sem ninguém para consultar, a spec segue as recomendações e marca cada escolha com `(escolha do Mr. Whiz)` em "Decisões e riscos", e o parecer lista todas. `FSF_WHIZ_SPEC=manual` desliga; *Run workflow* com `etapa=spec` roda à mão.
+- **Mr. Whiz v11 (pedido por comentário):** quem tem escrita no repo comenta `/whiz <o que mudar>` num PR aberto da story (`design/`, `docs/spec-`, `feat/`), e o Mr. Whiz ajusta na etapa daquele PR, no mesmo branch, com 👀 no começo e uma resposta no fim. Pedido que muda o que um gate anterior aprovou **volta à etapa no mesmo PR**: a seção da spec muda, cada mudança é registrada em `### Alterações depois da aprovação`, o review avisa que o merge aprova também essa mudança (mudança fora da lista é Bloqueia), o merge automático não roda, e a issue da story só recebe os ACs novos no merge (`fsf-gates` v2). O gate continua sendo o merge, e continua explícito.
 
 ---
 
@@ -371,6 +372,7 @@ Formato de cada episódio: **uso da etapa + 2–4 min de anatomia** da skill (pr
 | Q39 | `/fsf:retro` manual no repo da fábrica; correção com prova; o merge é o gate |
 | Q41 | O gate do PR de código pode ser da IA: merge automático opcional no Mr. Whiz (`FSF_AUTOMERGE=dev`), por veredito do review + CI verde, com o token da pessoa; spec e demais gates seguem humanos (§5) |
 | Q42 | A spec roda no Mr. Whiz depois do merge do protótipo (`FSF_WHIZ_SPEC=manual` desliga); o merge do PR da spec continua humano e as escolhas sem consulta ficam marcadas em "Decisões e riscos" (§5) |
+| Q43 | Pedido de mudança por comentário no PR (`/whiz`), atendido pelo Mr. Whiz no Actions; pedido que muda um artefato aprovado volta à etapa no mesmo PR, registrado em "Alterações depois da aprovação", e o merge desse PR é sempre humano (§5) |
 | Q40 | Arquitetura imposta por máquina (lint de camadas próprio, regras da spec rastreadas até o teste de unidade, migração só aditiva no CI) e padrões em `docs/arquitetura.md`, cobrados pelo review (§10.2) |
 
 ---

@@ -1,7 +1,7 @@
 ---
 name: prototipo
 description: Etapa de protótipo da fábrica. Para uma ou mais stories do backlog, constrói telas navegáveis no próprio app (Next.js + componentes e tokens do Design System), com dados mock e os estados vazio/carregando/erro, mapeia cada critério de aceite para onde ele aparece, faz a autocrítica visual com capturas de tela contra o guia anti-genérico, preenche a seção Design da spec e abre o PR de gate (o merge aplica design:approved). Use quando a pessoa disser "/fsf:prototipo", "prototipar a story #N", "fazer as telas", ou quando o /fsf:status indicar esta etapa.
-argument-hint: "[número(s) da(s) story(ies) — padrão: a próxima do backlog]"
+argument-hint: "[número(s) da(s) story(ies) — padrão: a próxima do backlog] [--pedido]"
 allowed-tools: Bash(node ${CLAUDE_PLUGIN_ROOT}/scripts/sync.mjs *) Bash(node ${CLAUDE_PLUGIN_ROOT}/scripts/status.mjs *) Bash(node ${CLAUDE_PLUGIN_ROOT}/scripts/gate.mjs *) Bash(node ${CLAUDE_PLUGIN_ROOT}/scripts/ensure.mjs preview) PowerShell(node ${CLAUDE_PLUGIN_ROOT}/scripts/ensure.mjs preview) Bash(npm run *) Bash(npx shadcn@4.23.1 add *) Bash(npx shadcn@4.23.1 view *) Bash(npx shadcn@4.23.1 search *) Bash(npx shadcn@4.23.1 info *) PowerShell(node ${CLAUDE_PLUGIN_ROOT}/scripts/sync.mjs *) PowerShell(node ${CLAUDE_PLUGIN_ROOT}/scripts/status.mjs *) PowerShell(node ${CLAUDE_PLUGIN_ROOT}/scripts/gate.mjs *) PowerShell(npm run *) PowerShell(npx shadcn@4.23.1 add *) PowerShell(npx shadcn@4.23.1 view *) PowerShell(npx shadcn@4.23.1 search *) PowerShell(npx shadcn@4.23.1 info *) Bash(git rm *) PowerShell(git rm *) Bash(node ${CLAUDE_PLUGIN_ROOT}/scripts/capturas.mjs *) PowerShell(node ${CLAUDE_PLUGIN_ROOT}/scripts/capturas.mjs *) Read Write Edit Glob Grep AskUserQuestion Bash(node ${CLAUDE_PLUGIN_ROOT}/scripts/diario.mjs *) PowerShell(node ${CLAUDE_PLUGIN_ROOT}/scripts/diario.mjs *) ToolSearch mcp__ccd_pr__get_status mcp__ccd_pr__bind_pr mcp__ccd_pr__unbind_pr mcp__ccd_pr__set_monitor Bash(git rev-parse HEAD) PowerShell(git rev-parse HEAD) Bash(npm ci) PowerShell(npm ci) Bash(npx playwright install chromium) PowerShell(npx playwright install chromium) Bash(CI=1 npm run test:e2e)
 ---
 
@@ -24,7 +24,8 @@ node ${CLAUDE_PLUGIN_ROOT}/scripts/sync.mjs .
 node ${CLAUDE_PLUGIN_ROOT}/scripts/status.mjs .
 ```
 
-- `sync` com `blocking: true` → mostre o `reason` e pergunte antes de seguir.
+- `sync` com `blocking: true` → mostre o `reason` e pergunte antes de seguir. Sem como perguntar (o Mr. Whiz): pare com o `reason`.
+- **`--pedido` em `$ARGUMENTS`** (o Mr. Whiz atendendo um comentário `/whiz <o que mudar>` no PR do protótipo (`design/<n>-…`) da story): não pergunte se é para revisar: leia `${CLAUDE_PLUGIN_ROOT}/instrucoes/pedido-no-pr.md` com a ferramenta **Read** e siga-o durante toda a etapa. Ele diz como ir para o PR aberto, ajustar ou voltar a uma etapa já aprovada sem mudar nada em silêncio, e responder em `.fsf/resposta-pedido.md`.
 - `artifacts.designSystem.merged` é `false` → o protótipo depende do DS aprovado. Mostre o `next` e **pare**.
 - Escolha das stories: os números de `$ARGUMENTS`, ou a primeira story com `stage: "backlog"` em `stories[]`.
   - Story com `stage: "design-review"` → já há um PR de protótipo aberto. Pergunte se é para revisar. Para revisar: `node ${CLAUDE_PLUGIN_ROOT}/scripts/sync.mjs . --to design/<n>-<slug>`, ajuste, refaça a autocrítica visual (passo 4) e rode o passo 7 de novo.

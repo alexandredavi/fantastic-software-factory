@@ -53,6 +53,15 @@ Leia com a ferramenta **Read** o checklist do revisor em `${CLAUDE_PLUGIN_ROOT}/
 
 O item 8 (consistência) compara o diff com o que já existe: leia `docs/arquitetura.md` e os arquivos da mesma camada no branch padrão (`git show origin/<padrão>:<caminho>`), não só o diff.
 
+### PR que volta a uma etapa aprovada
+
+Um pedido `/whiz` no PR pode ter mudado o que um gate anterior já aprovou: a spec do PR ganhou a seção `### Alterações depois da aprovação`, ou uma entrada nova nela (compare com `git show origin/<padrão>:docs/specs/<n>-<slug>.md`). Nesse caso:
+
+1. **No topo do review** (logo depois do título), uma linha: `⚠️ Este PR muda o que já tinha sido aprovado: <seções e ACs, da seção de alterações>. O merge deste PR aprova também essa mudança.` Com o merge automático ligado, diga também que o Mr. Whiz não mergeia este PR: o merge é da pessoa.
+2. **Nada mudou em silêncio:** leia `git diff origin/<padrão>...HEAD -- docs/specs/` (e as telas, quando a mudança é de Design). Toda mudança em Produto, Design ou Técnica que **não** seja a troca de `status:`, as "Notas de implementação" ou a própria seção de alterações precisa estar listada nela. Mudança fora da lista é um achado **Bloqueia** ("mudança na spec aprovada sem registro"), com o trecho.
+3. **ACs:** nenhum ID renumerado ou reaproveitado; AC removido saiu de "Critérios de aceite" e está na seção de alterações; o código e os testes de aceite seguem os ACs novos.
+4. O resto do review segue igual, contra a spec **nova** do PR.
+
 ## 3. Publicar
 
 **Achado Importante vira issue, antes do review.** Um "Importante" não segura o merge, e por isso se perde: depois do merge ninguém volta ao comentário. Com GitHub, para cada achado **Importante** da tabela, escreva `.fsf/achado-<PR>-<#>.md` com a ferramenta Write (o problema, o cenário, a correção sugerida e o link do PR) e rode:
@@ -131,6 +140,7 @@ Se esta conversa escreveu a spec, diga isso e peça para rodar numa sessão nova
 3. Para **cada item do checklist**, dê ✅, ⚠️ ou ❌ com a **evidência** (a subseção e o trecho, ou o arquivo e a linha):
    - Item que o `spec-check` confere: cite o resultado dele e não refaça a conferência. Um item com `aviso` (ex.: funções marcadas `(pura)` em `regras-recebem-db`) passou, mas pede o seu olho: confira na spec que cada função listada de fato não consulta o banco; se consulta, é ❌.
    - Item que pede julgamento (os de `pedeJulgamento` no JSON): julgue com evidência. Uma contradição entre a Técnica e um AC é ❌; uma escolha defensável que diverge do padrão sem justificativa é ⚠️.
+   - **Spec que voltou a uma etapa aprovada** (a seção `### Alterações depois da aprovação` é nova ou ganhou entrada neste PR: um pedido `/whiz` mudou o Produto ou o Design, e talvez as telas): siga **PR que volta a uma etapa aprovada** (no passo 2, acima). No parecer, a linha de aviso vai antes da tabela, e mudança fora da lista é ❌.
 4. **O que só você decide** (no máximo 3): escolhas de produto ou trade-offs que a spec fez e que mudam o que a pessoa vai ver ou pagar. Exemplos: arredondar para baixo, descartar dados, travar um limite, adiar um estado. Para cada um, a pergunta em uma linha e a sua recomendação. Se não houver nenhum, diga "nenhuma decisão de produto nova".
    **Spec escrita pelo Mr. Whiz:** toda linha de "Decisões e riscos" marcada `(escolha do Mr. Whiz)` foi decidida sem ninguém para consultar. Liste **todas** aqui, fora do limite de 3: a escolha, a alternativa e se você concorda (✅) ou recomenda a alternativa (⚠️), com o motivo. Escolha do Mr. Whiz que contradiz um AC, o PRD ou o protótipo aprovado é ❌ no item do checklist correspondente.
 5. **Recomendação:** "mergear", ou "ajustar antes" com a lista do que ajustar. É uma recomendação: a decisão é da pessoa.

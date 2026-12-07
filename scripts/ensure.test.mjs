@@ -54,6 +54,18 @@ test("workflow do Mr. Whiz antigo no produto: não sobrescreve, mas diz como atu
   assert.equal(installWorkflow(atual, "fsf-whiz.yml").action, "keep");
 });
 
+test("fsf-gates sem versão no produto (de antes da v2): diz como atualizar; igual ao do plugin: nada", () => {
+  const atual = readFileSync(new URL("../templates/app/workflows/fsf-gates.yml", import.meta.url), "utf8");
+  assert.match(atual.split("\n").slice(0, 6).join("\n"), /\(v2\)/);
+  const antigo = atual.replace(/ \(v\d+\)/, "").replace(/\n      # v2:[\s\S]*$/, "\n");
+  const r = installWorkflow(antigo, "fsf-gates.yml");
+  assert.equal(r.action, "outdated");
+  assert.match(r.note, /de antes da numeração das versões; este plugin traz a v2/);
+  assert.equal(installWorkflow(atual, "fsf-gates.yml").action, "keep");
+  // workflow sem versão no plugin (ci.yml) continua sem aviso
+  assert.equal(installWorkflow(CI + "\n  extra:\n    runs-on: x\n", "ci.yml").action, "keep");
+});
+
 test("ensure db: arquivos, script, next.config e .gitignore; sem rota de reset enquanto não há testes", () => {
   const dir = app();
   const r = ensure("db", { cwd: dir, "skip-install": true });
@@ -166,7 +178,9 @@ test("F5: workflows customizados não são sobrescritos", () => {
   const r = ensure("whiz", { cwd: dir, "skip-install": true });
   assert.equal(read(dir, ".github/workflows/ci.yml"), "name: ci\n# meu CI\n");
   assert.equal(read(dir, ".github/workflows/fsf-gates.yml"), "name: fsf-gates\n# meu\n");
-  assert.deepEqual(r.notes, []);
+  // o ci.yml não tem versão no plugin: nada a dizer. O fsf-gates sem versão é de antes da v2: só o aviso.
+  assert.equal(r.notes.length, 1, r.notes.join("\n"));
+  assert.match(r.notes[0], /^O fsf-gates\.yml do produto é de antes da numeração das versões/);
 });
 
 test("dry-run F5: o Mr. Whiz libera só o bot github-actions e usa o token do Mr. Whiz", () => {
@@ -187,17 +201,19 @@ test("dry-run F5: o Mr. Whiz libera só o bot github-actions e usa o token do Mr
   assert.ok(!wf.split("steps:")[0].includes("secrets.FSF_WHIZ_TOKEN"), "token no env do job");
 });
 
-// claude_args de cada passo do Mr. Whiz, pela skill que o passo chama (dev, testes, review).
-const argsPorEtapa = (wf) => Object.fromEntries([...wf.matchAll(/prompt: "\/fsf:(\w+)[^\n]*\n\s*claude_args: ([^\n]*)/g)].map(([, etapa, a]) => [etapa, a]));
+// claude_args de cada passo do Mr. Whiz, pela skill que o passo chama (dev, testes, review). O passo que só atende um
+// pedido por comentário (prompt terminado em --pedido) vira "<skill>:pedido".
+const argsPorEtapa = (wf) => Object.fromEntries([...wf.matchAll(/prompt: "\/fsf:(\w+)([^\n]*)\n\s*claude_args: ([^\n]*)/g)]
+  .map(([, etapa, resto, a]) => [/ --pedido"$/.test(resto) ? `${etapa}:pedido` : etapa, a]));
 
 test("Mr. Whiz: só o passo de review libera gh issue create (um achado Importante vira issue)", () => {
   const atual = readFileSync(new URL("../templates/app/workflows/fsf-whiz.yml", import.meta.url), "utf8");
   const porEtapa = argsPorEtapa(atual);
-  assert.deepEqual(Object.keys(porEtapa).sort(), ["dev", "review", "spec", "testes"]);
+  assert.deepEqual(Object.keys(porEtapa).sort(), ["dev", "prototipo:pedido", "review", "spec", "spec:pedido", "testes"]);
   assert.match(porEtapa.review, /--allowedTools "[^"]*Bash\(gh issue create:\*\)[^"]*"/);
   // nada além de criar: o review não edita, fecha nem comenta issues
   assert.doesNotMatch(porEtapa.review, /gh issue (edit|close|delete|comment|reopen|transfer)|Bash\(gh issue:\*\)|Bash\(gh:\*\)/);
-  for (const etapa of ["dev", "testes", "spec"]) assert.doesNotMatch(porEtapa[etapa], /gh issue/, etapa);
+  for (const etapa of ["dev", "testes", "spec", "spec:pedido", "prototipo:pedido"]) assert.doesNotMatch(porEtapa[etapa], /gh issue/, etapa);
   // o review continua sem aceitar edições automaticamente
   assert.doesNotMatch(porEtapa.review, /acceptEdits|bypassPermissions/);
 });
@@ -251,7 +267,7 @@ test("ensure whiz: o Mr. Whiz customizado fica como está, sem aviso", () => {
 test("Mr. Whiz v9: a etapa spec roda /fsf:spec e o parecer, e nunca mergeia o PR da spec", () => {
   const wf = readFileSync(new URL("../templates/app/workflows/fsf-whiz.yml", import.meta.url), "utf8");
   assert.match(wf, /etapa:\n\s*description:[^\n]*\n\s*type: choice\n\s*options: \[dev, spec\]\n\s*default: dev/);
-  assert.match(wf, /ETAPA: \$\{\{ github\.event\.inputs\.etapa \|\| 'dev' \}\}/, "a label ready-for-dev continua sendo a etapa dev");
+  assert.match(wf, /ETAPA_IN: \$\{\{ github\.event\.inputs\.etapa \|\| 'dev' \}\}/, "a label ready-for-dev continua sendo a etapa dev");
   const spec = passo(wf, "Spec técnica");
   assert.match(spec, /env\.ETAPA == 'spec'/);
   assert.match(spec, /steps\.pre\.outputs\.so_review != 'true'/);
@@ -259,8 +275,9 @@ test("Mr. Whiz v9: a etapa spec roda /fsf:spec e o parecer, e nunca mergeia o PR
   assert.match(argsPorEtapa(wf).spec, /--allowedTools "Bash\(node:\*\),Bash\(git status:\*\)"/);
   // dev, testes, npm ci, navegador, espera do CI e merge só na etapa dev
   for (const nome of ["Dev", "Testes de aceite", "Esperar o CI do PR", "Merge automático"]) assert.match(passo(wf, nome), /env\.ETAPA == 'dev'/, nome);
-  assert.match(wf, /env\.ETAPA == 'dev'\n\s*run: npm ci/);
-  assert.match(wf, /env\.ETAPA == 'dev'\n\s*run: npx playwright install/);
+  // (o pedido por comentário também instala: ele pode mexer nas telas, mesmo num PR de spec)
+  assert.match(wf, /\(env\.ETAPA == 'dev' \|\| env\.MODO == 'pedido'\)\n\s*run: npm ci/);
+  assert.match(wf, /\(env\.ETAPA == 'dev' \|\| env\.MODO == 'pedido'\)\n\s*run: npx playwright install/);
   // o PR da spec é achado pelo branch docs/spec-N-* e vai para o review (parecer de gate de spec)
   assert.match(wf, /spec\) prefixo="docs\/spec-\$\{STORY\}-" ;;/);
   const prSpec = passo(wf, "PR da spec");

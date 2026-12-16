@@ -812,3 +812,14 @@ No Fuça (repo privado), a story #7 passou por dev, testes e review à mão, uma
 **Desenho.** Foram avaliadas duas opções: um script que chama `claude -p` por etapa e subagentes na própria sessão. A pessoa escolheu os subagentes. O review continua independente porque o subagente do review não viu o código ser escrito.
 
 **Não testado de ponta a ponta:** o ciclo não rodou num produto. Ficam por conferir ao vivo: os subagentes chamando a skill pela ferramenta Skill (com a leitura do SKILL.md como plano B), as permissões dos comandos das etapas dentro dos subagentes (fora do modo automático, o app pede aprovação) e o `gh pr checks --watch` em CI longo.
+
+**Achados do review também no Actions (Mr. Whiz v12).** Pedido da pessoa logo depois: com o review apontando problemas, o Mr. Whiz do Actions também trabalha neles.
+
+| Problema | Correção | Prova |
+|---|---|---|
+| No Actions, o review com Bloqueia ou Importante encerrava o Mr. Whiz | `fsf-whiz.yml` v12: o passo "Achados do review" (shell, depois do merge automático) lê o review mais recente do PR. Com Bloqueia ou Importante, ou ❌ no parecer da spec, ele dispara uma nova execução (`workflow_dispatch`, `achados=true`, `rodada=N`) pelo `GITHUB_TOKEN`. São no máximo 2 rodadas, nunca num pedido `/whiz` e nunca com o PR já mergeado. `FSF_WHIZ_ACHADOS=manual` desliga | `whiz-achados.test.mjs`: o detector (`fsf-sessao.mjs achados`) e o passo |
+| A rodada precisa do review como entrada | A pré-checagem grava o review (ou parecer) mais recente da fábrica em `$RUNNER_TEMP/achados.md`, que vai para `.fsf/achados.md` depois do checkout do branch do PR. O texto nunca passa pelo shell | `whiz-achados.test.mjs` |
+| As skills não sabiam corrigir achados | `--achados` no `/fsf:dev` e no `/fsf:spec`, com `instrucoes/achados-do-review.md`: corrige no mesmo PR, nunca muda o que a spec aprovou (o achado fica, com o motivo), nunca decide "O que só você decide" e atualiza o PR pelo mesmo comando do `gate.mjs`. O modo local usa a mesma flag | `whiz-achados.test.mjs` |
+| A rodada da spec é disparada pelo bot do Actions | `allowed_bots: github-actions` também no passo de ajuste da spec | `whiz-achados.test.mjs` |
+
+**Não testado de ponta a ponta:** a rodada nunca rodou no GitHub. Ficam por conferir ao vivo: o `workflow_dispatch` pelo `GITHUB_TOKEN` a partir do próprio job (o GitHub permite, mas a fila de concorrência com o job anterior ainda terminando não foi vista), e o `--jq` com `test()` lendo os reviews.

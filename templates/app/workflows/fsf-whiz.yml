@@ -1,6 +1,6 @@
 name: fsf-whiz
 
-# Mr. Whiz da fábrica (v11). Roda no GitHub Actions, cada etapa numa sessão nova do Claude Code
+# Mr. Whiz da fábrica (v12). Roda no GitHub Actions, cada etapa numa sessão nova do Claude Code
 # (o review não viu o trabalho ser feito). Duas etapas, e os pedidos de mudança por comentário:
 #
 # etapa=dev — quando uma story fica pronta para dev (spec aprovada):
@@ -23,6 +23,12 @@ name: fsf-whiz
 #   o merge automático não roda (o merge é da pessoa). Comentário sem "/whiz" no começo, de bot, de quem não é
 #   OWNER/MEMBER/COLLABORATOR, ou em PR de fork é ignorado. O texto do comentário vai para o modelo como o pedido da
 #   pessoa, num arquivo (.fsf/pedido.md), nunca para o shell.
+#
+# achados (v12) — depois do review, quando ele aponta Bloqueia ou Importante (ou o parecer da spec tem ❌):
+#   o passo "Achados do review" dispara uma nova execução (workflow_dispatch, achados=true, rodada=N) que corrige no
+#   mesmo PR (/fsf:dev N --achados ou /fsf:spec N --achados), roda os testes, espera o CI e revisa de novo. No máximo
+#   2 rodadas; depois, o próximo passo é da pessoa. Nunca num pedido por comentário, nem com o PR já mergeado.
+#   O review (ou parecer) vai para o modelo num arquivo (.fsf/achados.md), lido do PR pela pré-checagem.
 #
 # Disparo:
 # - pelo workflow fsf-gates, quando o PR da spec é mergeado (etapa=dev) ou o do protótipo é mergeado
@@ -49,6 +55,7 @@ name: fsf-whiz
 #   aprovação" neste PR (um pedido que voltou a uma etapa já aprovada).
 # - FSF_WHIZ_SPEC=manual: o fsf-gates não dispara a etapa spec quando o protótipo é aprovado (a spec
 #   volta a ser /fsf:spec à mão). "Run workflow" com etapa=spec continua funcionando.
+# - FSF_WHIZ_ACHADOS=manual (v12): o Mr. Whiz para no review, sem as rodadas de correção dos achados.
 #
 # Segurança:
 # - O modelo trabalha com esse token durante o dev e os testes. A garantia de que ele não pula o gate é técnica:
@@ -88,6 +95,13 @@ on:
         description: Só revisar de novo o PR aberto da story nesta etapa (na dev, mergeia com FSF_AUTOMERGE=dev)
         type: boolean
         default: false
+      achados:
+        description: Corrigir no PR aberto os achados do último review (ou os ❌ do parecer) e revisar de novo
+        type: boolean
+        default: false
+      rodada:
+        description: Rodada de correção dos achados (o próprio Mr. Whiz preenche; no máximo 2)
+        default: "0"
   issues:
     types: [labeled]
   # Pedido de mudança: "/whiz <o que mudar>" num comentário do PR ou numa linha do diff.
@@ -139,6 +153,7 @@ jobs:
           // node fsf-sessao.mjs recusa <decisao.json>                → a resposta no PR de um pedido que não foi atendido
           // node fsf-sessao.mjs recuo <spec-da-base> <spec-do-pr>    → "sim" se o PR mexeu em "Alterações depois da aprovação"
           // node fsf-sessao.mjs resposta <decisao.json> <resposta.md> <arquivo>  → a resposta final no PR (env R_*)
+          // node fsf-sessao.mjs achados <review.md> <dev|spec>        → "sim" se o review (ou parecer) pede outra rodada
           import { readFileSync, appendFileSync, existsSync } from "node:fs";
 
           const SEGREDOS = [
@@ -248,6 +263,18 @@ jobs:
           }
           const recuo = (antes, depois) => secaoAlteracoes(depois) !== "" && secaoAlteracoes(depois) !== secaoAlteracoes(antes);
 
+          // ---------- achados do review (v12) ----------
+
+          // dev: Bloqueia (o veredito bloqueia=sim) ou Importante (a linha das issues, ou a seção "A abrir como issue").
+          // spec: algum ❌ no checklist do parecer. "O que só você decide" nunca conta: é da pessoa.
+          function temAchados(texto, etapa) {
+            const t = String(texto ?? "");
+            if (!t.trim()) return false;
+            if (etapa === "spec") return /^\|[^|\n]*\|\s*❌/m.test(t);
+            if (/<!-- fsf:review sha=\S+ bloqueia=sim -->/.test(t)) return true;
+            return /^Issues dos achados Importantes:/m.test(t) || /^#{2,4}[ \t]*A abrir como issue/m.test(t);
+          }
+
           const SIMBOLO = { success: "✅", failure: "❌", cancelled: "⏹️ cancelado", skipped: "—" };
           const simbolo = (o) => SIMBOLO[o] ?? "—";
 
@@ -314,10 +341,12 @@ jobs:
             process.stdout.write(recusa(lerJson(args[0]) ?? {}));
           } else if (cmd === "recuo") {
             process.stdout.write(`${recuo(lerTexto(args[0]), lerTexto(args[1])) ? "sim" : "nao"}\n`);
+          } else if (cmd === "achados") {
+            process.stdout.write(`${temAchados(lerTexto(args[0]), args[1]) ? "sim" : "nao"}\n`);
           } else if (cmd === "resposta") {
             process.stdout.write(resposta(lerJson(args[0]) ?? {}, lerTexto(args[1]), args[2], process.env));
           } else {
-            console.error("uso: fsf-sessao.mjs resumo|erro|decidir|pedido|recusa|recuo|resposta …");
+            console.error("uso: fsf-sessao.mjs resumo|erro|decidir|pedido|recusa|recuo|resposta|achados …");
             process.exit(2);
           }
           JS
@@ -331,6 +360,8 @@ jobs:
           ETAPA_IN: ${{ github.event.inputs.etapa || 'dev' }}
           FORCE: ${{ github.event.inputs.force || 'false' }}
           SO_REVIEW: ${{ github.event.inputs.somente_review || 'false' }}
+          ACHADOS: ${{ github.event.inputs.achados || 'false' }}
+          RODADA: ${{ github.event.inputs.rodada || '0' }}
           REPO: ${{ github.repository }}
           EVENTO: ${{ github.event_name }}
         run: |
@@ -381,6 +412,18 @@ jobs:
           { echo "STORY=$STORY"; echo "ETAPA=$ETAPA"; echo "MODO=etapa"; } >> "$GITHUB_ENV"
           echo "prefixo=$prefixo" >> "$GITHUB_OUTPUT"
           open=$(gh pr list --repo "$REPO" --state open --json headRefName --jq ".[] | select(.headRefName | startswith(\"${prefixo}\")) | .headRefName" | head -n1)
+          if [ "$ACHADOS" = "true" ]; then
+            # Rodada de correção dos achados (v12): o review (ou parecer) mais recente da fábrica vai para um arquivo
+            # que o modelo lê. O checkout é o branch do PR, como num pedido.
+            if [ -z "$open" ]; then echo "::error::Nenhum PR aberto para a story #${STORY}: não há achados para corrigir."; exit 1; fi
+            num=$(gh pr list --repo "$REPO" --state open --json number,headRefName --jq ".[] | select(.headRefName == \"${open}\") | .number" | head -n1)
+            gh pr view "$num" --repo "$REPO" --json reviews --jq '[.reviews[] | select(.body | test("fsf:review sha=|Parecer da fábrica"))] | last | .body // ""' > "$RUNNER_TEMP/achados.md"
+            if [ ! -s "$RUNNER_TEMP/achados.md" ]; then echo "::error::O PR #$num não tem review da fábrica: não há achados para corrigir."; exit 1; fi
+            echo "MODO=achados" >> "$GITHUB_ENV"
+            { echo "skip=false"; echo "pr=$num"; echo "branch=$open"; echo "sha=$(gh pr view "$num" --repo "$REPO" --json headRefOid --jq .headRefOid)"; } >> "$GITHUB_OUTPUT"
+            echo "Rodada $RODADA de correção dos achados do review no PR #$num ($open)."
+            exit 0
+          fi
           if [ "$SO_REVIEW" = "true" ]; then
             if [ -z "$open" ]; then echo "::error::Nenhum PR aberto para a story #${STORY}: não há o que revisar."; exit 1; fi
             echo "Só o review do PR aberto ($open)."
@@ -417,6 +460,14 @@ jobs:
           git config user.name "fsf-whiz[bot]"
           git config user.email "fsf-whiz@users.noreply.github.com"
 
+      - name: Achados para o modelo
+        # v12: o review (ou parecer) que esta rodada corrige, lido do PR pela pré-checagem, num arquivo que a skill lê
+        # com --achados. .fsf/ está no .gitignore do produto e fora do --paths do gate.
+        if: steps.pre.outputs.skip != 'true' && env.MODO == 'achados'
+        run: |
+          mkdir -p .fsf
+          cp "$RUNNER_TEMP/achados.md" .fsf/achados.md
+
       - name: Pedido para o modelo
         # O texto do comentário vai para um arquivo que a skill lê (instrucoes/pedido-no-pr.md do plugin), sem passar
         # pelo shell: o script lê o arquivo do evento. .fsf/ está no .gitignore do produto e fora do --paths do gate.
@@ -438,7 +489,7 @@ jobs:
           allowed_bots: github-actions
           plugin_marketplaces: https://github.com/alexandredavi/fantastic-software-factory.git
           plugins: fsf@fsf
-          prompt: "/fsf:dev ${{ env.STORY }}${{ env.MODO == 'pedido' && ' --pedido' || '' }}"
+          prompt: "/fsf:dev ${{ env.STORY }}${{ env.MODO == 'pedido' && ' --pedido' || env.MODO == 'achados' && ' --achados' || '' }}"
           claude_args: --max-turns 120 --permission-mode acceptEdits --allowedTools "Bash(node:*),Bash(npm run:*),Bash(npm install --ignore-scripts --save-exact:*),Bash(npx shadcn@4.23.1 add:*),Bash(npx shadcn@4.23.1 view:*),Bash(npx shadcn@4.23.1 search:*),Bash(npx shadcn@4.23.1 info:*),Bash(npx playwright install chromium),Bash(git rm:*),Bash(git status:*),Bash(git rev-parse HEAD)"
 
       - name: Conferir o PR do dev
@@ -463,7 +514,7 @@ jobs:
 
       - name: Testes de aceite (/fsf:testes)
         id: testes
-        if: steps.pre.outputs.skip != 'true' && steps.pre.outputs.so_review != 'true' && env.ETAPA == 'dev' && (env.MODO != 'pedido' || steps.dev_pr.outputs.mudou == 'true')
+        if: steps.pre.outputs.skip != 'true' && steps.pre.outputs.so_review != 'true' && env.ETAPA == 'dev' && (env.MODO == 'etapa' || steps.dev_pr.outputs.mudou == 'true')
         uses: anthropics/claude-code-action@v1
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -485,17 +536,19 @@ jobs:
 
       # Pedido num PR de spec ou de protótipo. Os dois podem mexer nas telas (o pedido da spec pode voltar ao
       # protótipo), por isso o allowedTools é o do protótipo: verificar, capturar as telas e o shadcn.
-      - name: Ajuste da spec (/fsf:spec --pedido)
+      - name: Ajuste da spec (/fsf:spec --pedido ou --achados)
         id: ajuste_spec
-        if: steps.pre.outputs.skip != 'true' && env.ETAPA == 'spec' && env.MODO == 'pedido'
+        if: steps.pre.outputs.skip != 'true' && env.ETAPA == 'spec' && env.MODO != 'etapa'
         uses: anthropics/claude-code-action@v1
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ secrets.FSF_WHIZ_TOKEN || github.token }}
+          # Na rodada de achados (v12), quem dispara é o próprio Mr. Whiz (bot github-actions).
+          allowed_bots: github-actions
           plugin_marketplaces: https://github.com/alexandredavi/fantastic-software-factory.git
           plugins: fsf@fsf
-          prompt: "/fsf:spec ${{ env.STORY }} --pedido"
+          prompt: "/fsf:spec ${{ env.STORY }} --${{ env.MODO }}"
           claude_args: --max-turns 100 --permission-mode acceptEdits --allowedTools "Bash(node:*),Bash(npm run:*),Bash(npx shadcn@4.23.1 add:*),Bash(npx shadcn@4.23.1 view:*),Bash(npx shadcn@4.23.1 search:*),Bash(npx shadcn@4.23.1 info:*),Bash(npx playwright install chromium),Bash(git rm:*),Bash(git status:*),Bash(git rev-parse HEAD)"
 
       - name: Resumo do ajuste da spec
@@ -527,7 +580,7 @@ jobs:
         # Sem commit novo (o pedido não pedia mudança, era ambíguo ou a sessão falhou), o CI, o review e o merge
         # não rodam de novo: a resposta no PR explica.
         id: mudou
-        if: always() && steps.pre.outcome == 'success' && steps.pre.outputs.skip != 'true' && env.MODO == 'pedido'
+        if: always() && steps.pre.outcome == 'success' && steps.pre.outputs.skip != 'true' && env.MODO != 'etapa'
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ steps.pre.outputs.pr }}
@@ -564,7 +617,7 @@ jobs:
         # Ninguém responde no CI: a spec segue as recomendações e registra cada escolha em "Decisões e riscos"
         # (a skill sabe que roda no Mr. Whiz pelo status.mjs). Ela abre o PR docs/spec-N-* pelo gate.mjs.
         id: spec
-        if: steps.pre.outputs.skip != 'true' && steps.pre.outputs.so_review != 'true' && env.ETAPA == 'spec' && env.MODO != 'pedido'
+        if: steps.pre.outputs.skip != 'true' && steps.pre.outputs.so_review != 'true' && env.ETAPA == 'spec' && env.MODO == 'etapa'
         uses: anthropics/claude-code-action@v1
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -579,7 +632,7 @@ jobs:
       - name: PR da spec
         id: spec_pr
         # Como no dev: a spec que termina sem o PR deixa o job vermelho, com o motivo dado pelo modelo.
-        if: always() && steps.pre.outcome == 'success' && steps.pre.outputs.skip != 'true' && env.ETAPA == 'spec' && (env.MODO != 'pedido' || steps.mudou.outputs.mudou == 'true')
+        if: always() && steps.pre.outcome == 'success' && steps.pre.outputs.skip != 'true' && env.ETAPA == 'spec' && (env.MODO == 'etapa' || steps.mudou.outputs.mudou == 'true')
         env:
           GH_TOKEN: ${{ github.token }}
           PREFIXO: ${{ steps.pre.outputs.prefixo }}
@@ -598,7 +651,7 @@ jobs:
 
       - name: Esperar o CI do PR
         id: pr
-        if: steps.pre.outputs.skip != 'true' && env.ETAPA == 'dev' && (env.MODO != 'pedido' || steps.mudou.outputs.mudou == 'true')
+        if: steps.pre.outputs.skip != 'true' && env.ETAPA == 'dev' && (env.MODO == 'etapa' || steps.mudou.outputs.mudou == 'true')
         # O review só roda depois que o CI do commit do PR termina (verde ou vermelho: o review relata).
         # github.token (actions: write no job) lê as execuções também em repo privado.
         env:
@@ -687,6 +740,33 @@ jobs:
           if [ "$ci" != "completed/success" ]; then resumo "Não mergeado: o CI do commit ${sha:0:7} não está verde ($ci)."; exit 0; fi
           GH_TOKEN="$MERGE_TOKEN" gh pr merge "$PR" --squash --match-head-commit "$sha"
           resumo "PR #$PR mergeado (squash do commit ${sha:0:7}): review sem bloqueio e CI verde."
+
+      - name: Achados do review (outra rodada?)
+        # v12: review com Bloqueia ou Importante (ou parecer com ❌) dispara uma nova execução, que corrige no mesmo PR
+        # e revisa de novo. workflow_dispatch pelo GITHUB_TOKEN é a exceção do GitHub (dispara). No máximo 2 rodadas;
+        # depois, o próximo passo é da pessoa. Nunca num pedido por comentário (a pessoa conduz), nem com o PR já
+        # mergeado (o merge automático, quando roda, vem antes). FSF_WHIZ_ACHADOS=manual desliga. Shell, sem modelo.
+        id: achados
+        if: steps.pre.outputs.skip != 'true' && steps.review.outcome == 'success' && env.MODO != 'pedido' && vars.FSF_WHIZ_ACHADOS != 'manual'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ steps.pr.outputs.number || steps.spec_pr.outputs.number }}
+          RODADA: ${{ github.event.inputs.rodada || '0' }}
+          BASE: ${{ github.event.repository.default_branch }}
+        run: |
+          if ! [[ "$RODADA" =~ ^[0-9]+$ ]]; then RODADA=0; fi
+          estado=$(gh pr view "$PR" --json state --jq .state)
+          if [ "$estado" != "OPEN" ]; then echo "PR #$PR $estado: nada a corrigir."; exit 0; fi
+          gh pr view "$PR" --json reviews --jq '[.reviews[] | select(.body | test("fsf:review sha=|Parecer da fábrica"))] | last | .body // ""' > "$RUNNER_TEMP/review-final.md"
+          tem=$(node "$RUNNER_TEMP/fsf-sessao.mjs" achados "$RUNNER_TEMP/review-final.md" "$ETAPA")
+          if [ "$tem" != "sim" ]; then echo "Sem achados a corrigir: o Mr. Whiz para no review."; exit 0; fi
+          if [ "$RODADA" -ge 2 ]; then
+            printf '## Achados do review\n\nAinda há achados depois de %s rodadas de correção: **o próximo passo é da pessoa** (corrija com /fsf:%s %s, ou peça com /whiz no PR).\n' "$RODADA" "$ETAPA" "$STORY" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          proxima=$((RODADA + 1))
+          gh workflow run fsf-whiz.yml --ref "$BASE" -f story="$STORY" -f etapa="$ETAPA" -f achados=true -f rodada="$proxima"
+          printf '## Achados do review\n\nO review tem achados a corrigir: disparei a rodada %s (/fsf:%s %s --achados e o review de novo).\n' "$proxima" "$ETAPA" "$STORY" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Responder o pedido
         # Sempre que um pedido foi aceito, mesmo com erro: o que mudou (a resposta que a skill escreveu em

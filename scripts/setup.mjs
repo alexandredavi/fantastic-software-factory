@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Monta o app do produto no repo: Next.js (App Router, TS, Tailwind, ESLint) + shadcn/ui
-// + regras de lint do Design System e das camadas + docs/arquitetura.md + workflows de CI e de labels dos gates.
+// + regras de lint do Design System e das camadas + docs/arquitetura.md + componentes de estado + workflows de CI e de labels dos gates.
 //
 // node setup.mjs [--cwd repo] [--skip-install]
 //
@@ -17,6 +17,10 @@ import { nomeDoProduto, parseArgs, print, slug } from "./lib.mjs";
 export const VERSIONS = { "create-next-app": "16.4.6", shadcn: "4.23.1" };
 export const UI_COMPONENTS = ["button", "card", "input", "label", "badge", "table", "dialog", "select", "textarea", "sonner", "skeleton", "separator", "tabs", "alert", "dropdown-menu", "tooltip"];
 const TEMPLATES = fileURLToPath(new URL("../templates/app/", import.meta.url));
+// Componentes de estado genéricos (carregando, vazio, erro): toda tela usa estes, nenhuma escreve o seu.
+// [template em templates/app, destino no produto]. O ensure.mjs componentes instala nos produtos antigos.
+export const COMPONENTES_DE_ESTADO = ["aviso-de-erro", "estado-vazio", "carregando-lista"]
+  .map((n) => [`components/estados/${n}.tsx`, `src/components/estados/${n}.tsx`]);
 const SKIP = new Set(["node_modules", ".next", ".git"]);
 
 // No Windows, npx/npm são .cmd e precisam de shell; monta a linha com aspas em vez de passar a lista (DEP0190).
@@ -148,6 +152,7 @@ export function missingParts(cwd) {
   if (produto && pkg.name !== packageName(produto) && nomeProvisorio(cwd, pkg.name)) missing.push("nome do produto no package.json");
   if (!pkg.scripts?.typecheck) missing.push("typecheck");
   if (!existsSync(join(cwd, "eslint-rules/fsf-ds.mjs"))) missing.push("regra do DS");
+  if (COMPONENTES_DE_ESTADO.some(([, to]) => !existsSync(join(cwd, to)))) missing.push("componentes de estado");
   const eslint = join(cwd, "eslint.config.mjs");
   if (!existsSync(eslint) || !readFileSync(eslint, "utf8").includes("fsf-ds")) missing.push("ESLint com a regra do DS");
   for (const wf of ["ci.yml", "fsf-gates.yml"]) if (!existsSync(join(cwd, ".github/workflows", wf))) missing.push(`workflow ${wf}`);
@@ -226,6 +231,10 @@ export function setup(opts = {}) {
   // 4b. Padrões de arquitetura em vigor: a spec técnica lê e atualiza a cada story.
   writeIfMissing(cwd, "docs/arquitetura.md", readFileSync(join(TEMPLATES, "../arquitetura.md"), "utf8"));
   steps.push("docs/arquitetura.md");
+
+  // 4c. Componentes de estado (src/components/estados): o carregando, o vazio e o erro de toda tela.
+  for (const [from, to] of COMPONENTES_DE_ESTADO) writeIfMissing(cwd, to, readFileSync(join(TEMPLATES, from), "utf8"));
+  steps.push("componentes de estado em src/components/estados (AvisoDeErro, EstadoVazio, CarregandoLista)");
 
   // 5. Workflows: CI e labels dos gates (não sobrescreve).
   for (const wf of ["ci.yml", "fsf-gates.yml"]) {

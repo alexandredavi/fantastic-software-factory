@@ -37,7 +37,7 @@ Rode com a ferramenta **Bash**, com **timeout de 600000 ms** (leva de 1 a 3 minu
 node ${CLAUDE_PLUGIN_ROOT}/scripts/setup.mjs
 ```
 
-O script gera o Next.js num diretório temporário e mescla no repo **sem sobrescrever** o que já existe. O `package.json` leva o nome do produto, lido do `docs/product/discovery.md` (`nome.pacote` na saída), e o `next.config.ts` ganha o `turbopack.root`, para o build não escolher outra pasta como raiz quando há um `package-lock.json` acima do repo. Depois instala as dependências, roda o shadcn (`init` + componentes base), registra a regra `fsf-ds/no-raw-styles` no ESLint e cria `.github/workflows/ci.yml` e `.github/workflows/fsf-gates.yml`.
+O script gera o Next.js num diretório temporário e mescla no repo **sem sobrescrever** o que já existe. O `package.json` leva o nome do produto, lido do `docs/product/discovery.md` (`nome.pacote` na saída), e o `next.config.ts` ganha o `turbopack.root`, para o build não escolher outra pasta como raiz quando há um `package-lock.json` acima do repo. Depois instala as dependências, roda o shadcn (`init` + componentes base), registra as regras `fsf-ds/no-raw-styles` e `fsf-arch` no ESLint, cria `docs/arquitetura.md` (camadas, componentes e padrões), os **componentes de estado** em `src/components/estados/` (`AvisoDeErro`, `EstadoVazio`, `CarregandoLista`: toda tela usa estes para erro, vazio e carregando) e `.github/workflows/ci.yml` e `.github/workflows/fsf-gates.yml`.
 
 - `ok: false` com `resumable: true` → algo falhou no meio (rede, npm, shadcn). Mostre o `error` e diga que **rodar `/fsf:setup` de novo retoma de onde parou**: o script só completa o que falta. Não abra o gate.
 - `ok: false` sem `resumable` → mostre o `error` e pare.
@@ -77,7 +77,7 @@ Antes de responder, registre o **Diário da execução** (última seção deste 
 Responda curto:
 
 - Nome do pacote (`nome.pacote`) e, se foi criado agora, `Repositório: <url>`
-- Versões (`versions`) e componentes do shadcn instalados
+- Versões (`versions`), componentes do shadcn instalados e os componentes de estado em `src/components/estados/`
 - Resultado de lint, typecheck e build
 - Link do PR e: "**Revise e mergeie o PR. O merge é o gate.**"
 - **Passos manuais**, que só a pessoa pode fazer:

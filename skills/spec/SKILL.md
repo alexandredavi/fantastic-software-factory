@@ -51,7 +51,9 @@ Leia com a ferramenta **Read**:
 - `docs/product/prd.md` (regras de negócio da capacidade).
 - O código do protótipo citado na seção Design: rotas, `src/lib/types/*` e `src/lib/mocks/*`.
 - `src/db/schema.ts`, se já existir, e a seção Técnica das outras specs com status `spec`, `dev` ou `done`, para manter o modelo de dados coerente entre stories.
-- `docs/arquitetura.md`: as camadas e os **padrões em vigor** no código (formato de resultado do domínio, como a action avisa a tela, de onde vêm os tipos, como a tela mostra erro).- `AGENTS.md` (regras da versão do Next instalada).
+- `docs/arquitetura.md`: as camadas e os **padrões em vigor** no código (formato de resultado do domínio, como a action avisa a tela, de onde vêm os tipos, como a tela mostra erro) e a seção **Componentes** (onde mora cada componente e as regras de reuso).
+- `src/components/estados/` e `src/components/comum/`: os componentes genéricos que as telas reais vão usar.
+- `AGENTS.md` (regras da versão do Next instalada).
 
 ## 1. Desenhar
 
@@ -65,6 +67,8 @@ A arquitetura da fábrica (não mude sem registrar em "Decisões"):
 - **Mensagens** de erro e validação em PT-BR, no tom do DS.
 
 As camadas são impostas pelo lint (`fsf-arch/camadas`, e um `eslint-disable` não tem efeito em `src/`): o domínio não importa `next`, `react`, rotas nem telas, e só recebe o `db` por parâmetro; `drizzle-orm` e `@/db/schema` só aparecem no domínio e em `src/db`. Portanto **toda consulta ao banco é uma função de domínio**, inclusive a leitura de uma tela. Desenhe assim, ou o dev não passa no lint.
+
+**Estados e componentes:** os estados reais usam `src/components/estados/` (vazio = `EstadoVazio`, carregando = `CarregandoLista` no fallback do Suspense, erro = `AvisoDeErro` no `error.tsx`); a tabela "Estados reais" diz qual componente e quais textos. Estado num formato que não existe vira um componente novo em `src/components/estados/`, listado em "Decisões e riscos". Uma peça da tela que outra área já tem, ou vai ter nesta story, vai para `src/components/comum/`: diga isso em "Decisões e riscos".
 
 **Siga os padrões de `docs/arquitetura.md`.** Fazer a mesma coisa de outro jeito cria dois padrões no código. Se o jeito novo for melhor, a decisão vai para "Decisões e riscos" **e** troca a linha em `docs/arquitetura.md`, dizendo o que muda no código antigo.
 
@@ -95,9 +99,9 @@ Troque o conteúdo de `## Técnica` (o comentário e o `_Pendente._`) por:
 ### Estados reais
 | Estado | Como aparece com dados reais |
 |---|---|
-| Vazio | <consulta sem resultados> |
-| Carregando | <fallback do Suspense> |
-| Erro | <error.tsx da rota / mensagem da action> |
+| Vazio | <consulta sem resultados> → `EstadoVazio` (<título e ação>) |
+| Carregando | <fallback do Suspense> → `CarregandoLista` |
+| Erro | <error.tsx da rota com `AvisoDeErro` / mensagem da action> |
 
 ### Plano de testes
 | AC | Teste de aceite (`e2e/<n>-<slug>.spec.ts`) | Como preparar o "Dado" | Unidade (Vitest) |
@@ -117,11 +121,11 @@ Regras:
 - Sem código de produção. Trechos de código só se uma assinatura precisar ficar inequívoca.
 - **Story sem dados** (conteúdo fixo: privacidade, termos, ajuda): mantenha os títulos e preencha cada subseção que não se aplica com uma linha `Não se aplica: <motivo>`, sem tabela vazia nem `—`. Em **Regras de negócio**, liste cada afirmação do texto e o arquivo de código que a sustenta (ex.: `src/lib/sessao.ts`). Em **Estados reais**, só os que existem (ex.: o `error.tsx` da rota); o resto é "não se aplica".
 - No frontmatter da spec, troque `status: design` por `status: spec`.
-- **`docs/arquitetura.md`**: toda decisão desta spec que cria ou muda um padrão de código (algo que a próxima story vai repetir) vira uma linha em "Padrões desta aplicação": o que é, o arquivo de exemplo (o que esta story vai criar) e `#<n>` na coluna "Desde". Troque a linha `_Nenhum ainda…_` na primeira vez.
+- **`docs/arquitetura.md`**: toda decisão desta spec que cria ou muda um padrão de código (algo que a próxima story vai repetir) vira uma linha em "Padrões desta aplicação": o que é, o arquivo de exemplo (o que esta story vai criar) e `#<n>` na coluna "Desde". As linhas "Componentes de estado" e "Erro de rota" já vêm do setup: siga-as; mude só com uma decisão registrada.
 
 ## 3. Conferir
 
-Releia: todo AC tem linha no Plano de testes? Toda regra de negócio aponta para um AC e está no formato que a rastreabilidade lê? O modelo de dados é coerente com as outras specs? A spec segue os padrões de `docs/arquitetura.md`, e todo padrão novo está lá? Toda consulta ao banco é uma função de domínio? Se houver lacuna, volte ao passo 2.
+Releia: todo AC tem linha no Plano de testes? Toda regra de negócio aponta para um AC e está no formato que a rastreabilidade lê? O modelo de dados é coerente com as outras specs? A spec segue os padrões de `docs/arquitetura.md`, e todo padrão novo está lá? Todo estado usa `src/components/estados/`, e nenhuma tela reimplementa um componente que já existe? Toda consulta ao banco é uma função de domínio? Se houver lacuna, volte ao passo 2.
 
 Depois, rode a verificação determinística (a mesma que o gate põe no PR):
 

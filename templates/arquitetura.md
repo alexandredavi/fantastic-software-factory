@@ -11,11 +11,32 @@ Uma story que faz a mesma coisa de um jeito diferente cria dois padrões. Se o j
 | Domínio | `src/lib/domain/<dominio>.ts` | `drizzle-orm`, `@/db/schema`, `import type { Db } from "@/db"`, outros módulos do domínio | `next`, `react`, `src/app`, `src/components`, `src/lib/mocks`, `getDb()` (o `db` chega por parâmetro) |
 | Banco | `src/db/` | drivers (Neon, PGlite) | — |
 | Rotas e actions | `src/app/<rota>/` (`page.tsx`, `actions.ts`, `error.tsx`) | `getDb()`, o domínio, telas | `drizzle-orm` e `@/db/schema` (consulta ao banco é do domínio) |
-| Telas | `src/components/<area>/` | DS (`src/components/ui`), `actions.ts` de `src/app`, funções puras do domínio | `@/db`, qualquer outro arquivo de `src/app` |
+| Telas | `src/components/<area>/` | DS (`src/components/ui`), `src/components/estados` e `comum`, `actions.ts` de `src/app`, funções puras do domínio | `@/db`, qualquer outro arquivo de `src/app`, outra área (veja "Componentes") |
 
 `eslint-disable` não tem efeito em `src/` (fora de `src/components/ui`): se o lint barra, o código muda.
 
 Testes de aceite (`e2e/`, lint `fsf-arch/aceite`): conferem o que o AC diz, no elemento de que ele fala (`toHaveText`, `toContainText`, `not.toContainText`, `toBeVisible`). Nada de `page.locator("body")` nem `expect(await x.innerText())`: comparar o texto inteiro quebra o teste com qualquer texto novo da tela.
+
+## Componentes (impostos pelo lint: `fsf-arch/camadas` e `fsf-arch/estados`)
+
+O código das telas escala por reuso: a segunda tela que precisa de algo usa o que a primeira deixou, em vez de escrever de novo. Por isso `src/components/` tem quatro tipos de pasta, do mais genérico ao mais específico:
+
+| Pasta | O que mora ali | Pode importar | Não pode |
+|---|---|---|---|
+| `src/components/ui/` | Primitivos do DS (shadcn). Mudam pelo `npx shadcn add` ou pelo `/fsf:design-system` | `@/lib/utils` | Qualquer outro componente do produto |
+| `src/components/estados/` | Carregando, vazio e erro de **toda** tela (`CarregandoLista`, `EstadoVazio`, `AvisoDeErro`) | `ui`, `comum` | Uma área, `src/app`, mocks |
+| `src/components/comum/` | Peças usadas por **duas ou mais** áreas (ex.: cabeçalho de página, campo com mensagem, valor em R$, lista com ação por item). Arquivo solto em `src/components/` (o `app-shell.tsx`) conta como comum | `ui`, `estados`, outros de `comum` | Uma área, `src/app`, mocks |
+| `src/components/<area>/` | As telas de uma área (ex.: `pedidos/`) e as peças que só ela usa | `ui`, `estados`, `comum`, a própria área, `actions.ts` de `src/app` | Outra área |
+
+Regras:
+
+1. **Procure antes de escrever.** Antes de um componente novo, leia `src/components/estados/`, `src/components/comum/` e `src/components/ui/`. Se algo serve com uma prop a mais, estenda (variante por prop, como o `variant` do shadcn), não copie.
+2. **Segundo uso sobe.** Na hora em que uma segunda área precisa de uma peça de outra área, ela sai da área e vai para `src/components/comum/`, no mesmo PR (o lint barra o import entre áreas). Dentro da mesma área, o mesmo trecho de JSX repetido em dois arquivos vira um componente da área.
+3. **Genérico recebe tudo por prop.** Componente de `estados` e `comum` não sabe de domínio: recebe dados já prontos, textos e ações (callbacks) por prop. Não importa mocks nem server actions, e não tem texto de uma tela fixo no código (o rótulo padrão de um botão pode ter valor padrão na prop).
+4. **Estados só de `src/components/estados/`.** Tela nenhuma monta `<Skeleton>` ou `<Alert variant="destructive">` (o lint barra fora dessa pasta, de `ui` e da vitrine `/design`). Um formato novo de estado (ex.: o carregando de um formulário) entra primeiro em `src/components/estados/`, com textos por prop, e a tela o usa.
+5. **Textos fora do `"use client"`.** Textos que uma tela e o `error.tsx` dividem ficam num `textos.ts` da área, sem `"use client"`: um server component não lê uma constante exportada de um módulo client.
+6. **Uma responsabilidade por arquivo.** A tela (`<area>/<tela>.tsx`) compõe; lista, item, formulário e diálogo são componentes próprios quando têm estado ou passam de umas 40 linhas de JSX. Tela com mais de ~200 linhas é sinal de peça a extrair.
+7. **Nome diz o papel, em PT-BR** (`ListaDePedidos`, `ItemDoPedido`, `ValorEmReais`), um componente exportado por arquivo, arquivo em kebab-case com o mesmo nome.
 
 ## Regras da fábrica
 
@@ -100,4 +121,5 @@ Uma linha por padrão: o que é, onde está o exemplo e a spec que o criou. Ex.:
 
 | Padrão | Como é | Exemplo | Desde |
 |---|---|---|---|
-| _Nenhum ainda: a primeira spec com dados preenche._ | | | |
+| Componentes de estado | Carregando, vazio e erro de toda tela usam `src/components/estados/`: `CarregandoLista` (rótulo e quantas linhas), `EstadoVazio` (título, próximo passo e ações em `children`) e `AvisoDeErro` (título, descrição, Tentar de novo). A tela passa textos e ações; formato novo de estado entra nessa pasta primeiro | `src/components/estados/` | setup |
+| Erro de rota | `error.tsx` da rota (client component) renderiza `AvisoDeErro` com os textos da área e `onTentarDeNovo={retry}` (`retry()` do Next 16.3+), nunca um link para a mesma URL nem `reset()`. Os textos ficam num `textos.ts` da área, fora de arquivo `"use client"`, para a página usar os mesmos no `?estado=erro` | `src/components/estados/aviso-de-erro.tsx` | setup |

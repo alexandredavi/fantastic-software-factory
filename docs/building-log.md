@@ -823,3 +823,20 @@ No Fuça (repo privado), a story #7 passou por dev, testes e review à mão, uma
 | A rodada da spec é disparada pelo bot do Actions | `allowed_bots: github-actions` também no passo de ajuste da spec | `whiz-achados.test.mjs` |
 
 **Não testado de ponta a ponta:** a rodada nunca rodou no GitHub. Ficam por conferir ao vivo: o `workflow_dispatch` pelo `GITHUB_TOKEN` a partir do próprio job (o GitHub permite, mas a fila de concorrência com o job anterior ainda terminando não foi vista), e o `--jq` com `test()` lendo os reviews.
+
+## 2026-12-16 — Componentização dos produtos
+
+No protótipo da story #8 do Fuça (repo privado), a tela de especificações tinha o carregando, o erro e o vazio escritos dentro dela. O PR de protótipo teve de generalizá-los em `src/components/estados/` e registrar o padrão no `docs/arquitetura.md`. A pessoa pediu que isso valha desde o começo em todo produto, e não só para os estados: o design de código das telas precisa escalar por reuso. Versão 0.14.0.
+
+| Problema | Correção | Prova |
+|---|---|---|
+| Cada tela escrevia o próprio `Skeleton`, `Alert` de erro e aviso de vazio | O `/fsf:setup` cria `src/components/estados/` com `AvisoDeErro`, `EstadoVazio` e `CarregandoLista` (templates em `templates/app/components/estados/`), só com tokens do DS e textos por prop. `ensure.mjs componentes` instala nos produtos antigos, sem sobrescrever, e avisa quando a regra de lint do produto é anterior | `componentes.test.mjs`: setup, ensure idempotente, templates passam no `fsf-ds` e no `fsf-arch` |
+| Nada impedia a tela de montar o estado de novo | Regra `fsf-arch/estados`: `<Skeleton>` e `<Alert variant="destructive">` fora de `src/components/estados/`, `ui/` e da vitrine `/design` | `componentes.test.mjs`; rodada com o ESLint do Fuça: zero achados no código dele e três num arquivo ruim |
+| Componentes de uma área copiados ou importados por outra | `fsf-arch/camadas` ganhou a fronteira entre áreas: uma área não importa de outra (o que serve a duas sobe para `src/components/comum/`), e componente genérico (`ui`, `estados`, `comum`) não depende de área, de server action nem de mocks | `componentes.test.mjs`; o código do Pauta continua passando (`fsf-arch.test.mjs`) |
+| A regra de reuso não estava escrita | `templates/arquitetura.md`: seção "Componentes" (as quatro pastas, o que cada uma importa e sete regras: procurar antes, segundo uso sobe, genérico por prop, estados só da pasta, textos fora do `"use client"`, uma responsabilidade por arquivo, nomes) e as linhas "Componentes de estado" e "Erro de rota" já preenchidas | `componentes.test.mjs` |
+| As etapas não mandavam reusar | `/fsf:prototipo` (leitura, plano de componentes por ordem de preferência, estados, componentização e a subseção "Componentes do produto" da spec), `/fsf:dev`, `/fsf:spec` (estados reais com o componente) e `/fsf:setup` | `componentes.test.mjs` |
+| O revisor não olhava duplicação de componente | Item 9 do `agents/reviewer.md`: estado reimplementado de outro jeito e componente duplicado são Importante; cópia entre áreas e componente genérico com texto fixo são Menor | `componentes.test.mjs` |
+
+**Produtos já montados:** o `eslint-rules/fsf-arch.mjs` do produto não é sobrescrito. O `ensure componentes` diz como trazer o novo; ligar a regra pode apontar imports entre áreas que precisam ir para `comum/`.
+
+**Não testado de ponta a ponta:** nenhum produto novo foi montado com o 0.14.0. O `next build` dos templates não rodou fora do Fuça (os do Fuça são os mesmos, com a prop `rotuloDaAcao` a mais).

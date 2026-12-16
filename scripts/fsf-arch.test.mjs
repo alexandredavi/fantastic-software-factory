@@ -142,7 +142,7 @@ test("export default nomeado: o lint do produto (import/no-anonymous-default-exp
   const { readFileSync } = await import("node:fs");
   const fonte = readFileSync(new URL("../templates/app/eslint-rules/fsf-arch.mjs", import.meta.url), "utf8");
   assert.doesNotMatch(fonte, /^export default\s*[[{(]/m, "export default de array/objeto literal gera aviso no lint do produto");
-  assert.ok(Array.isArray(configs) && configs.length === 3);
+  assert.ok(Array.isArray(configs) && configs.length === 4);
 });
 
 // Retro 2026-11-29 (3): o e2e AC-14.3 comparava o innerText inteiro da lista e do body. A story seguinte

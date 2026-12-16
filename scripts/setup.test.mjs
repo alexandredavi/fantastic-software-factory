@@ -73,7 +73,7 @@ function halfApp() {
 
 test("revisão F2: setup incompleto é retomado (não vira already) e devolve os paths para o gate", () => {
   const dir = halfApp();
-  assert.deepEqual(missingParts(dir), ["typecheck", "regra do DS", "ESLint com a regra do DS", "workflow ci.yml", "workflow fsf-gates.yml", "dependências", "shadcn"]);
+  assert.deepEqual(missingParts(dir), ["typecheck", "regra do DS", "componentes de estado", "ESLint com a regra do DS", "workflow ci.yml", "workflow fsf-gates.yml", "dependências", "shadcn"]);
   const r = setup({ cwd: dir, "skip-install": true });
   assert.equal(r.ok, true, r.error);
   assert.equal(r.already, false);

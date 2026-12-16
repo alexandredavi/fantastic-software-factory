@@ -12,7 +12,14 @@
 //   3. drizzle-orm e @/db/schema fora do domínio e de src/db: consulta ao banco mora no domínio
 //      (`import type`, para derivar um tipo do schema, pode);
 //   4. drivers do banco (Neon, PGlite) e @/db/local fora de src/db; @/db/testing só em teste;
-//   5. telas importando @/db, ou de src/app algo que não seja um actions.ts.
+//   5. telas importando @/db, ou de src/app algo que não seja um actions.ts;
+//   6. componentização (src/components): uma área importando de outra área (o que serve a duas áreas
+//      mora em src/components/comum), e um componente genérico (ui, estados, comum) dependendo de uma
+//      área, de src/app ou de mocks (o genérico recebe dados, textos e ações por prop).
+//
+// E, em src/**/*.tsx (regra fsf-arch/estados), a tela que reimplementa um estado: <Skeleton> ou
+//   <Alert variant="destructive"> fora de src/components/estados (e de ui e da vitrine /design).
+//   Carregando, vazio e erro vêm de src/components/estados; formato novo de estado entra lá primeiro.
 //
 // E, em e2e/ (regra fsf-arch/aceite), o teste de aceite que compara o texto inteiro:
 //   page.locator("body") e expect(await x.innerText() | textContent() | allInnerTexts() | allTextContents()).
@@ -58,6 +65,20 @@ export function camada(caminho) {
 
 const ehTeste = (arquivo) => /\.test\.tsx?$/.test(arquivo);
 
+// Pastas de src/components que servem a qualquer tela. O resto (src/components/<area>/) é de uma área só.
+const GENERICAS = new Set(["ui", "estados", "comum"]);
+
+/**
+ * Área de um arquivo de src/components: "ui", "estados", "comum" (também os arquivos soltos na raiz,
+ * como o app-shell) ou o nome da pasta da área. null fora de src/components.
+ */
+export function area(caminho) {
+  if (!dentro(caminho, "src/components")) return null;
+  const partes = caminho.split("/").slice(2);
+  if (partes.length <= 1) return "comum";
+  return partes[0];
+}
+
 /**
  * Violações de um import. Puro e testável.
  * @param {{ arquivo: string, origem: string, soTipo?: boolean }} imp
@@ -96,6 +117,18 @@ export function violacoes({ arquivo, origem, soTipo = false }) {
   if (de === "components" || de === "ui") {
     if (paraDb) motivos.push("telas não acessam o banco: recebem dados por prop do server component");
     if (ac === "app" && posix.basename(alvo) !== "actions") motivos.push("de src/app, telas só importam server actions (actions.ts)");
+    const deArea = area(arquivo);
+    const paraArea = area(alvo);
+    if (paraArea && paraArea !== deArea && !GENERICAS.has(paraArea)) {
+      motivos.push(GENERICAS.has(deArea)
+        ? `componente genérico (src/components/${deArea}) não depende de uma área (${paraArea}): recebe dados, textos e ações por prop`
+        : `a área ${deArea} não importa de outra área (${paraArea}): o que serve às duas vai para src/components/comum`);
+    }
+    if (deArea === "ui" && paraArea && paraArea !== "ui") motivos.push("os primitivos do DS (src/components/ui) não dependem de outros componentes do produto");
+    if (GENERICAS.has(deArea) && deArea !== "ui") {
+      if (ac === "app") motivos.push(`componente genérico (src/components/${deArea}) não chama server action: recebe a ação por prop`);
+      if (alvo.startsWith("src/lib/mocks")) motivos.push(`componente genérico (src/components/${deArea}) não importa mocks: recebe os dados por prop`);
+    }
   }
   return motivos;
 }
@@ -170,7 +203,46 @@ const aceite = {
   },
 };
 
-const plugin = { meta: { name: "fsf-arch" }, rules: { camadas: rule, aceite } };
+const nomeJsx = (n) => (n?.type === "JSXIdentifier" ? n.name : n?.type === "JSXMemberExpression" ? n.property?.name : null);
+const valorLiteral = (v) => (v?.type === "Literal" ? v.value : v?.type === "JSXExpressionContainer" && v.expression?.type === "Literal" ? v.expression.value : undefined);
+
+/**
+ * Motivo para barrar um elemento JSX que reimplementa um estado de tela, ou null. Puro e testável
+ * (recebe o nó ESTree da JSXOpeningElement).
+ */
+export function estadoReimplementado(node) {
+  if (node?.type !== "JSXOpeningElement") return null;
+  const nome = nomeJsx(node.name);
+  if (nome === "Skeleton") {
+    return "o carregando da tela vem de src/components/estados (ex.: <CarregandoLista rotulo=… />): a tela não monta o próprio Skeleton. Formato novo de carregando entra primeiro em src/components/estados";
+  }
+  if (nome === "Alert") {
+    const variante = node.attributes?.find((a) => a.type === "JSXAttribute" && a.name?.name === "variant");
+    if (valorLiteral(variante?.value) === "destructive") {
+      return "o erro da tela vem de src/components/estados (<AvisoDeErro titulo=… descricao=… />): a tela não monta o próprio Alert de erro";
+    }
+  }
+  return null;
+}
+
+const estados = {
+  meta: {
+    type: "problem",
+    docs: { description: "Carregando e erro de tela vêm de src/components/estados, não de um Skeleton ou Alert montado na tela." },
+    schema: [],
+    messages: { estado: "{{motivo}}." },
+  },
+  create(context) {
+    return {
+      JSXOpeningElement: (node) => {
+        const motivo = estadoReimplementado(node);
+        if (motivo) context.report({ node, messageId: "estado", data: { motivo } });
+      },
+    };
+  },
+};
+
+const plugin = { meta: { name: "fsf-arch" }, rules: { camadas: rule, aceite, estados } };
 
 // Bloco de configuração pronto para o eslint.config.mjs.
 // noInlineConfig: um comentário eslint-disable não desliga nenhuma regra em src/ (vira só um aviso).
@@ -193,6 +265,14 @@ export const aceiteConfig = {
   rules: { "fsf-arch/aceite": "error" },
 };
 
+// Estados de tela: fora da pasta dos estados, dos primitivos do shadcn e da vitrine do DS (que mostra o Alert).
+export const estadosConfig = {
+  files: ["src/**/*.tsx"],
+  ignores: ["src/components/estados/**", "src/components/ui/**", "src/app/design/**"],
+  plugins: { "fsf-arch": plugin },
+  rules: { "fsf-arch/estados": "error" },
+};
+
 // Nomeado antes do export default: array literal anônimo gera aviso (import/no-anonymous-default-export) no lint do produto.
-const fsfArch = [fsfArchConfig, semEslintDisable, aceiteConfig];
+const fsfArch = [fsfArchConfig, semEslintDisable, aceiteConfig, estadosConfig];
 export default fsfArch;

@@ -6,6 +6,7 @@
 // node ensure.mjs deploy → migração no build da Vercel (scripts/fsf/migrate.mjs) + docs/deploy.md
 // node ensure.mjs release → release-please (workflow, config e manifest com a versão do package.json)
 // node ensure.mjs whiz → Mr. Whiz (workflow fsf-whiz + gates e CI que o disparam)
+// node ensure.mjs componentes → componentes de estado genéricos em src/components/estados (produto montado antes do 0.14.0)
 // node ensure.mjs preview → links do preview da Vercel no PR de protótipo (workflow fsf-preview + scripts/fsf/preview-links.mjs)
 //   [--cwd repo] [--skip-install]
 //
@@ -16,7 +17,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs, print } from "./lib.mjs";
-import { mergeGitignore, sh } from "./setup.mjs";
+import { COMPONENTES_DE_ESTADO, mergeGitignore, sh } from "./setup.mjs";
 
 const T = fileURLToPath(new URL("../templates/app/", import.meta.url));
 
@@ -31,6 +32,7 @@ export const PACKAGES = {
   release: { deps: [], dev: [] },
   whiz: { deps: [], dev: [] },
   preview: { deps: [], dev: [] },
+  componentes: { deps: [], dev: [] },
 };
 
 const FILES = {
@@ -58,6 +60,7 @@ const FILES = {
   ],
   whiz: [],
   preview: [["fsf/preview-links.mjs", "scripts/fsf/preview-links.mjs"]],
+  componentes: COMPONENTES_DE_ESTADO,
 };
 const NEXT_CONFIGS = ["next.config.ts", "next.config.mjs", "next.config.js"];
 const RESET_ROUTE = ["api-e2e-reset/route.ts", "src/app/api/e2e/reset/route.ts"];
@@ -69,9 +72,10 @@ const SCRIPTS = {
   release: {},
   whiz: {},
   preview: {},
+  componentes: {},
 };
 
-const GITIGNORE = { db: [".fsf/"], tests: ["test-results/", "playwright-report/", "blob-report/"], deploy: [], release: [], whiz: [".fsf/"], preview: [] };
+const GITIGNORE = { db: [".fsf/"], tests: ["test-results/", "playwright-report/", "blob-report/"], deploy: [], release: [], whiz: [".fsf/"], preview: [], componentes: [] };
 
 const MIGRATE = "node scripts/fsf/migrate.mjs";
 /** O build passa a migrar antes do next build (a migração só roda na Vercel com FSF_MIGRATE=1). */
@@ -125,7 +129,7 @@ function versaoDoCabecalho(texto) {
 
 export function ensure(feature, opts = {}) {
   const cwd = resolve(opts.cwd ?? process.cwd());
-  if (!FILES[feature]) return { ok: false, error: `Camada desconhecida: ${feature}. Use db, tests, deploy, release, whiz ou preview.` };
+  if (!FILES[feature]) return { ok: false, error: `Camada desconhecida: ${feature}. Use db, tests, deploy, release, whiz, preview ou componentes.` };
   const pkgPath = join(cwd, "package.json");
   if (!existsSync(pkgPath)) return { ok: false, error: "Sem package.json: rode /fsf:setup antes." };
 
@@ -186,6 +190,14 @@ export function ensure(feature, opts = {}) {
     const doPlugin = versaoDoCabecalho(readFileSync(join(T, "fsf/preview-links.mjs"), "utf8"));
     if (noProduto != null && doPlugin != null && noProduto < doPlugin) {
       notes.push(`O ${rel} do produto é a v${noProduto}; este plugin traz a v${doPlugin}. Não sobrescrevi: copie templates/app/fsf/preview-links.mjs do plugin por cima dele e abra um PR só com ele.`);
+    }
+  }
+
+  if (feature === "componentes") {
+    // A regra de lint do produto não é sobrescrita: sem a fsf-arch/estados, diz como trazer a nova.
+    const regra = join(cwd, "eslint-rules/fsf-arch.mjs");
+    if (existsSync(regra) && !readFileSync(regra, "utf8").includes("fsf-arch/estados")) {
+      notes.push("O eslint-rules/fsf-arch.mjs do produto é de antes das regras de componentes (fsf-arch/estados e o import entre áreas). Não sobrescrevi: para ligá-las, copie templates/app/eslint-rules/fsf-arch.mjs do plugin por cima dele, rode npm run lint e corrija o que ele apontar (ou mova o que for de outra área para src/components/comum) num PR só com isso.");
     }
   }
 

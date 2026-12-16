@@ -11,6 +11,7 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseGateMarker } from "./gate.mjs";
 import { nomeDoProduto } from "./lib.mjs";
+import { whizLocal } from "./whiz-local.mjs";
 
 // Etapa do PR de gate aberto → estágio da story enquanto o PR não é mergeado.
 const GATE_REVIEW_STAGE = { prototipo: "design-review", spec: "spec-review" };
@@ -244,8 +245,12 @@ export function collect(cwd) {
   // Spec pelo Mr. Whiz: o fsf-gates dispara a etapa spec quando o protótipo é aprovado. Desliga com a variável
   // FSF_WHIZ_SPEC=manual.
   const whizSpec = whiz && !vars.some((v) => v.name === "FSF_WHIZ_SPEC" && String(v.value).trim() === "manual");
-  // Esta execução é o próprio Mr. Whiz (GitHub Actions): ninguém responde, e a etapa segue sem esperar por ele.
-  const rodandoNoWhiz = process.env.GITHUB_WORKFLOW === "fsf-whiz";
+  // Esta execução é o próprio Mr. Whiz: ninguém responde, e a etapa segue sem esperar por ele. No GitHub Actions
+  // (o workflow fsf-whiz) ou nesta máquina, com o /fsf:whiz local <n> ativo (.fsf/whiz-local.json, whiz-local.mjs).
+  const noActions = process.env.GITHUB_WORKFLOW === "fsf-whiz";
+  const local = noActions ? null : whizLocal(cwd);
+  const rodandoNoWhiz = noActions || Boolean(local);
+  const whizOnde = noActions ? "actions" : local ? "local" : null;
 
   const count = (stage) => stories.filter((s) => s.stage === stage).length;
   const summary = {
@@ -264,7 +269,8 @@ export function collect(cwd) {
   const neon = gh.available && artifacts.deploy.merged ? neonBranches(prs, gh.closedPrs, gh.branches, def.name) : null;
   return {
     cwd, nome: nomeDoProduto(cwd), defaultBranch: def.name, comparedTo: def.ref, fetched: def.fetched,
-    github: gh.available ? "ok" : gh.reason, artifacts, summary, stories, specs, whiz, automerge, whizSpec, rodandoNoWhiz,
+    github: gh.available ? "ok" : gh.reason, artifacts, summary, stories, specs, whiz, automerge, whizSpec, rodandoNoWhiz, whizOnde,
+    ...(local ? { whizLocal: { story: local.story, etapa: local.etapa, automerge: local.automerge, inicio: local.inicio } } : {}),
     neon, avisos: neon?.avisos ?? [],
     next: nextStep(artifacts, stories, gh.available, def.name, { whiz: whiz && !rodandoNoWhiz, automerge, whizSpec: whizSpec && !rodandoNoWhiz, specs }),
   };

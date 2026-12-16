@@ -23,7 +23,7 @@ function allowedPorEtapa(wf) {
   const out = {};
   for (const [, etapa, resto, args] of wf.matchAll(/prompt: "\/fsf:(\w+)([^\n]*)\n\s*claude_args: ([^\n]*)/g)) {
     const lista = /--allowedTools "([^"]*)"/.exec(args)?.[1] ?? "";
-    out[/ --pedido"$/.test(resto) ? `${etapa}:pedido` : etapa] = lista.split(",").map((s) => s.trim()).filter(Boolean);
+    out[/ --(?:pedido|\$\{\{ env\.MODO \}\})"$/.test(resto) ? `${etapa}:pedido` : etapa] = lista.split(",").map((s) => s.trim()).filter(Boolean);
   }
   return out;
 }

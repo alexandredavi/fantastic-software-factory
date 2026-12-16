@@ -188,7 +188,7 @@ test("dry-run F5: o Mr. Whiz libera só o bot github-actions e usa o token do Mr
   const r = ensure("whiz", { cwd: dir, "skip-install": true });
   assert.equal(r.ok, true, r.error);
   const wf = read(dir, ".github/workflows/fsf-whiz.yml");
-  assert.equal((wf.match(/allowed_bots: github-actions/g) || []).length, 4);
+  assert.equal((wf.match(/allowed_bots: github-actions/g) || []).length, 5, "dev, testes, spec, ajuste da spec (rodada de achados, v12) e review");
   assert.doesNotMatch(wf, /allowed_bots: "\*"|allowed_bots: \*/);
   assert.match(wf, /FSF_WHIZ_TOKEN/);
   assert.match(wf, /name: Esperar o CI do PR[\s\S]*name: Review/);
@@ -204,7 +204,7 @@ test("dry-run F5: o Mr. Whiz libera só o bot github-actions e usa o token do Mr
 // claude_args de cada passo do Mr. Whiz, pela skill que o passo chama (dev, testes, review). O passo que só atende um
 // pedido por comentário (prompt terminado em --pedido) vira "<skill>:pedido".
 const argsPorEtapa = (wf) => Object.fromEntries([...wf.matchAll(/prompt: "\/fsf:(\w+)([^\n]*)\n\s*claude_args: ([^\n]*)/g)]
-  .map(([, etapa, resto, a]) => [/ --pedido"$/.test(resto) ? `${etapa}:pedido` : etapa, a]));
+  .map(([, etapa, resto, a]) => [/ --(?:pedido|\$\{\{ env\.MODO \}\})"$/.test(resto) ? `${etapa}:pedido` : etapa, a]));
 
 test("Mr. Whiz: só o passo de review libera gh issue create (um achado Importante vira issue)", () => {
   const atual = readFileSync(new URL("../templates/app/workflows/fsf-whiz.yml", import.meta.url), "utf8");

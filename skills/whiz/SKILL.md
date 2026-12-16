@@ -1,8 +1,8 @@
 ---
 name: whiz
-description: Mr. Whiz, o piloto automático da Fantastic Software Factory (episódio 12). Instala no produto um workflow do GitHub Actions que, quando o protótipo de uma story é aprovado, escreve a spec técnica e dá o parecer no PR da spec (o merge dele continua da pessoa), e, quando a spec é aprovada, roda sozinho /fsf:dev → /fsf:testes → /fsf:review, cada etapa numa sessão nova do Claude Code, e para no comentário de review do PR. Com a variável FSF_AUTOMERGE=dev, o próprio Mr. Whiz mergeia o PR quando o review não aponta bloqueio e o CI está verde. Atende pedidos de mudança comentados no PR (`/whiz <o que mudar>` num PR de protótipo, spec ou código), voltando à etapa já aprovada quando o pedido muda o que ela aprovou, sem mergear. Também dispara o Mr. Whiz (dev, spec ou só o review de novo) para uma story à mão e mostra as execuções. Use quando a pessoa disser "/fsf:whiz", "ligar o Mr. Whiz", "como peço uma mudança no PR", "ligar o piloto automático", "/fsf:piloto", "rodar a story #N no Actions", ou no episódio 12.
-argument-hint: "[número da story para disparar | <número> review | status] — padrão: instalar/verificar"
-allowed-tools: Bash(node ${CLAUDE_PLUGIN_ROOT}/scripts/sync.mjs *) Bash(node ${CLAUDE_PLUGIN_ROOT}/scripts/status.mjs *) Bash(node ${CLAUDE_PLUGIN_ROOT}/scripts/ensure.mjs *) Bash(node ${CLAUDE_PLUGIN_ROOT}/scripts/gate.mjs *) Bash(node ${CLAUDE_PLUGIN_ROOT}/scripts/whiz-check.mjs *) Bash(gh workflow run fsf-whiz.yml *) Bash(gh run list *) PowerShell(node ${CLAUDE_PLUGIN_ROOT}/scripts/sync.mjs *) PowerShell(node ${CLAUDE_PLUGIN_ROOT}/scripts/status.mjs *) PowerShell(node ${CLAUDE_PLUGIN_ROOT}/scripts/ensure.mjs *) PowerShell(node ${CLAUDE_PLUGIN_ROOT}/scripts/gate.mjs *) PowerShell(node ${CLAUDE_PLUGIN_ROOT}/scripts/whiz-check.mjs *) PowerShell(gh workflow run fsf-whiz.yml *) PowerShell(gh run list *) Read Glob Bash(node ${CLAUDE_PLUGIN_ROOT}/scripts/diario.mjs *) PowerShell(node ${CLAUDE_PLUGIN_ROOT}/scripts/diario.mjs *) Write ToolSearch mcp__ccd_pr__get_status mcp__ccd_pr__bind_pr mcp__ccd_pr__unbind_pr mcp__ccd_pr__set_monitor Bash(git rev-parse HEAD) PowerShell(git rev-parse HEAD)
+description: Mr. Whiz, o piloto automático da Fantastic Software Factory (episódio 12). Instala no produto um workflow do GitHub Actions que, quando o protótipo de uma story é aprovado, escreve a spec técnica e dá o parecer no PR da spec (o merge dele continua da pessoa), e, quando a spec é aprovada, roda sozinho /fsf:dev → /fsf:testes → /fsf:review, cada etapa numa sessão nova do Claude Code, e, quando o review aponta Bloqueia ou Importante, corrige no mesmo PR e revisa de novo (até 2 rodadas) antes de parar no comentário de review do PR. Com a variável FSF_AUTOMERGE=dev, o próprio Mr. Whiz mergeia o PR quando o review não aponta bloqueio e o CI está verde. Atende pedidos de mudança comentados no PR (`/whiz <o que mudar>` num PR de protótipo, spec ou código), voltando à etapa já aprovada quando o pedido muda o que ela aprovou, sem mergear. Também roda localmente, nesta máquina (`/fsf:whiz local <n>`): cada etapa num subagente de contexto zerado, a spec e o parecer ou dev → testes → CI → review, e trabalha nos achados do review (até 2 rodadas) antes de parar; o merge continua da pessoa, ou só com `--automerge`. Também dispara o Mr. Whiz (dev, spec ou só o review de novo) para uma story à mão e mostra as execuções. Use quando a pessoa disser "/fsf:whiz", "ligar o Mr. Whiz", "como peço uma mudança no PR", "ligar o piloto automático", "/fsf:piloto", "rodar a story #N no Actions", "rodar o Mr. Whiz local", "dev, testes e review juntos aqui", ou no episódio 12.
+argument-hint: "[número da story para disparar | <número> review | local <número> [review] [--automerge] | status] — padrão: instalar/verificar"
+allowed-tools: Bash(node ${CLAUDE_PLUGIN_ROOT}/scripts/sync.mjs *) Bash(node ${CLAUDE_PLUGIN_ROOT}/scripts/status.mjs *) Bash(node ${CLAUDE_PLUGIN_ROOT}/scripts/ensure.mjs *) Bash(node ${CLAUDE_PLUGIN_ROOT}/scripts/gate.mjs *) Bash(node ${CLAUDE_PLUGIN_ROOT}/scripts/whiz-check.mjs *) Bash(gh workflow run fsf-whiz.yml *) Bash(gh run list *) PowerShell(node ${CLAUDE_PLUGIN_ROOT}/scripts/sync.mjs *) PowerShell(node ${CLAUDE_PLUGIN_ROOT}/scripts/status.mjs *) PowerShell(node ${CLAUDE_PLUGIN_ROOT}/scripts/ensure.mjs *) PowerShell(node ${CLAUDE_PLUGIN_ROOT}/scripts/gate.mjs *) PowerShell(node ${CLAUDE_PLUGIN_ROOT}/scripts/whiz-check.mjs *) PowerShell(gh workflow run fsf-whiz.yml *) PowerShell(gh run list *) Read Glob Bash(node ${CLAUDE_PLUGIN_ROOT}/scripts/diario.mjs *) PowerShell(node ${CLAUDE_PLUGIN_ROOT}/scripts/diario.mjs *) Write ToolSearch Agent Bash(node ${CLAUDE_PLUGIN_ROOT}/scripts/whiz-local.mjs *) PowerShell(node ${CLAUDE_PLUGIN_ROOT}/scripts/whiz-local.mjs *) Bash(gh pr checks *) PowerShell(gh pr checks *) mcp__ccd_pr__get_status mcp__ccd_pr__bind_pr mcp__ccd_pr__unbind_pr mcp__ccd_pr__set_monitor Bash(git rev-parse HEAD) PowerShell(git rev-parse HEAD)
 ---
 
 # /fsf:whiz
@@ -37,7 +37,60 @@ Com o Mr. Whiz instalado (v11 ou mais nova), **quem tem escrita no repo** pede u
 - Nunca mergeia por causa de um pedido. Com `FSF_AUTOMERGE=dev`, o PR de código segue as regras de sempre (review deste job sem bloqueio, CI verde, sem `fsf:segurar`) e, além delas, nenhuma alteração depois da aprovação nova.
 - O texto do comentário vai para o modelo como o pedido da pessoa, num arquivo; nunca passa pelo shell. O pedido não muda as regras: o Mr. Whiz não mexe em workflows, segredos nem em outra story por causa dele.
 
-Fora do GitHub, o mesmo ajuste é `/fsf:dev <n>` (ou `/fsf:prototipo`, `/fsf:spec`) numa sessão local, com o Auto-fix do app desktop.
+Sem o Actions, `/fsf:whiz local <n>` faz o ciclo inteiro nesta máquina (seção abaixo). Fora do GitHub, o mesmo ajuste é `/fsf:dev <n>` (ou `/fsf:prototipo`, `/fsf:spec`) numa sessão local, com o Auto-fix do app desktop.
+
+## `local <número> [--automerge]` — o Mr. Whiz nesta máquina
+
+O mesmo piloto automático, sem o GitHub Actions: **esta sessão orquestra** e cada etapa roda num **subagente de contexto zerado** (ferramenta **Agent**, tipo `general-purpose`), um de cada vez. O review continua independente: o subagente do review não viu o código nem a spec serem escritos. As etapas sabem que ninguém responde pelo `.fsf/whiz-local.json`: com ele ativo, o `status.mjs` devolve `rodandoNoWhiz: true` e `whizOnde: "local"`, e elas seguem sozinhas, como no Actions. **O merge é da pessoa**. Com `--automerge`, só o PR de código é mergeado, pelas mesmas travas do Actions. O PR da spec nunca é mergeado pelo Mr. Whiz.
+
+Use quando o Mr. Whiz do Actions não está instalado, não tem credencial ou falhou, ou quando a pessoa prefere rodar aqui. Os subagentes usam as permissões desta sessão. Para rodar sem pedidos de aprovação no meio, a sessão precisa estar num modo que libere edição e os comandos das etapas (ex.: o modo automático do app). Diga isso antes de começar.
+
+### 1. Pré-checagem
+
+1. `node ${CLAUDE_PLUGIN_ROOT}/scripts/status.mjs .`. Escolha a etapa pela story em `stories[]`:
+   - `design-approved` (ou `status: design` em `specs[]`) → **etapa spec**;
+   - `ready-for-dev` (ou `status: spec` em `specs[]`) → **etapa dev**;
+   - `in-review` com `pr` → diga que o PR de código já existe e que `/fsf:whiz local <n> review` revisa de novo e trabalha nos achados (vá para o passo 4 da etapa dev, com o `pr`). `spec-review` → o PR da spec espera o merge da pessoa: pare.
+   - outra → diga qual etapa falta e pare.
+2. `whiz` é `true` → rode `gh run list --workflow fsf-whiz.yml --limit 5`. Uma execução `in_progress` ou `queued` → **pare**: o Mr. Whiz do Actions já está rodando, e os dois brigariam pelo mesmo branch.
+3. Etapa dev: `artifacts.deploy.merged` é `false` e a story cria schema ou depende de banco em produção → pare, como em `<número>` abaixo.
+4. `node ${CLAUDE_PLUGIN_ROOT}/scripts/whiz-local.mjs iniciar --story <n> --etapa <dev|spec>`, com `--automerge` só se a pessoa pediu. `ok: false` → mostre o `error` e pare.
+
+### 2. Como chamar cada etapa
+
+Para cada etapa, chame a ferramenta **Agent** (`subagent_type: general-purpose`) e **espere o resultado** antes da próxima. Nunca rode dois subagentes ao mesmo tempo. O prompt de cada um:
+
+```
+Você é o Mr. Whiz local da Fantastic Software Factory, no repo deste diretório. Rode a skill fsf:<etapa> com os argumentos `<args>` pela ferramenta Skill. Se a ferramenta Skill não existir, leia ${CLAUDE_PLUGIN_ROOT}/skills/<etapa>/SKILL.md com Read e siga-o, trocando ${CLAUDE_PLUGIN_ROOT} por esse caminho e $ARGUMENTS por `<args>`.
+Ninguém responde: o status.mjs mostra rodandoNoWhiz: true e whizOnde: "local". Não pergunte nada; siga as regras da skill para o Mr. Whiz. Um comando por chamada, sem cd nem &&; para apagar, só git rm. Nunca mergeie.
+<instrução extra da etapa, se houver>
+Termine com uma linha: RESULTADO: ok <url do PR> | RESULTADO: parei <motivo>.
+```
+
+Depois de cada subagente, **confira no `status.mjs`** em vez de confiar só no RESULTADO. Se a etapa não deixou o que devia (o PR, os testes, o review), rode `whiz-local.mjs encerrar`, diga `Parei: <motivo>` com a última mensagem do subagente e vá ao fechamento.
+
+### 3. Etapa spec
+
+1. Subagente `fsf:spec`, args `<n>`. Confira: a story em `spec-review` com `pr`.
+2. `node ${CLAUDE_PLUGIN_ROOT}/scripts/whiz-local.mjs review`, e então o subagente `fsf:review`, args `<pr da spec>` (o parecer).
+3. **Trabalhar nos achados do parecer** (até 2 rodadas): leia `.fsf/parecer-<pr>.md` com **Read**. Com algum ❌ no checklist, grave o conteúdo dele em `.fsf/achados.md` com **Write** e chame o subagente `fsf:spec`, args `<n> --achados` (a skill segue `instrucoes/achados-do-review.md`: corrige os ❌ no mesmo PR e nunca decide o que está em "O que só você decide"). Depois, o review de novo (passo 2). Sem ❌, siga.
+4. Pare aqui: **o merge do PR da spec é da pessoa.**
+
+### 4. Etapa dev
+
+1. Subagente `fsf:dev`, args `<n>`. Confira: a story em `in-review` com `pr`.
+2. Subagente `fsf:testes`, args `<n>`. Confira: `acceptanceTests: true` na story.
+3. **Esperar o CI**: `gh pr checks <pr> --watch --interval 30`, com timeout de 600000 ms. Se o tempo acabar com checks pendentes, rode de novo (no máximo 3 vezes). CI vermelho não para o fluxo: o review relata.
+4. `node ${CLAUDE_PLUGIN_ROOT}/scripts/whiz-local.mjs review`, e então o subagente `fsf:review`, args `<pr>`.
+5. **Trabalhar nos achados** (até 2 rodadas): leia `.fsf/review-<pr>.md` com **Read**. Com achado **Bloqueia** ou **Importante**, ou `bloqueia=sim` no marcador final, grave o conteúdo dele em `.fsf/achados.md` com **Write** e chame o subagente `fsf:dev`, args `<n> --achados` (a skill segue `instrucoes/achados-do-review.md`: corrige no mesmo PR, sem mudar o que a spec aprovou, e diz o que ficou). Depois rode de novo os passos 2 a 4 (testes, CI e review). Sem Bloqueia nem Importante, siga. Depois de 2 rodadas com achados, pare e diga o que ficou: o próximo passo é da pessoa. É o mesmo critério do Mr. Whiz no Actions (v12).
+6. `--automerge` pedido: `node ${CLAUDE_PLUGIN_ROOT}/scripts/whiz-local.mjs merge --pr <pr>`. Ele mergeia só com o review deste ciclo sem bloqueio para o commit atual, o CI desse commit verde, o PR aberto e sem `fsf:segurar`, e sem "Alterações depois da aprovação" novas. Mostre o `texto`. Você nunca roda `gh pr merge`.
+
+### 5. Fechar
+
+1. `node ${CLAUDE_PLUGIN_ROOT}/scripts/whiz-local.mjs encerrar` (sempre, inclusive depois de uma parada).
+2. PR de código aberto e não mergeado → leia o `instrucoes/auto-fix.md` do plugin (o mesmo do **Auto-fix** em "Padrão", abaixo) com **Read** e ligue o Auto-fix nele por esta sessão.
+3. Registre o **Diário da execução** com `--etapa whiz` (cada subagente já registrou o da sua etapa).
+4. Responda curto: a tabela das etapas (spec ou dev, testes, CI, review e cada rodada de achados) com ✅/❌, o link do PR e do review, os achados que ficaram e de quem é o próximo passo. O merge é da pessoa, salvo o que o `merge` devolveu.
 
 ## `status` — ver as execuções
 
@@ -92,7 +145,7 @@ node ${CLAUDE_PLUGIN_ROOT}/scripts/status.mjs .
 node ${CLAUDE_PLUGIN_ROOT}/scripts/ensure.mjs whiz
 ```
 
-Instala `.github/workflows/fsf-whiz.yml` (v11: também atende pedidos `/whiz` comentados no PR) e confere o `fsf-gates.yml` (v2: a issue acompanha os ACs mudados por um pedido, no merge). O `fsf-gates.yml` e o `ci.yml` do `/fsf:setup` já disparam o Mr. Whiz (protótipo aprovado → etapa spec; spec aprovada → etapa dev) e aceitam `workflow_dispatch`. Workflows que já existem **não** são sobrescritos. Se um `note` diz que o workflow do produto é **mais novo que o deste plugin**, pare: mostre o aviso e peça para a pessoa atualizar o plugin e reiniciar a sessão. Não siga com os scripts de outro lugar. Se um `note` diz que o workflow do produto é **mais velho** (ex.: v9 no produto, v10 no plugin), mostre o aviso e pergunte se pode atualizar: com o sim, leia `${CLAUDE_PLUGIN_ROOT}/templates/app/workflows/<arquivo>` com **Read**, grave por cima de `.github/workflows/<arquivo>` com **Write**, mostre o que muda e siga para o gate abaixo (o PR leva só `.github/workflows`).
+Instala `.github/workflows/fsf-whiz.yml` (v12: também atende pedidos `/whiz` comentados no PR e trabalha nos achados do review) e confere o `fsf-gates.yml` (v2: a issue acompanha os ACs mudados por um pedido, no merge). O `fsf-gates.yml` e o `ci.yml` do `/fsf:setup` já disparam o Mr. Whiz (protótipo aprovado → etapa spec; spec aprovada → etapa dev) e aceitam `workflow_dispatch`. Workflows que já existem **não** são sobrescritos. Se um `note` diz que o workflow do produto é **mais novo que o deste plugin**, pare: mostre o aviso e peça para a pessoa atualizar o plugin e reiniciar a sessão. Não siga com os scripts de outro lugar. Se um `note` diz que o workflow do produto é **mais velho** (ex.: v9 no produto, v10 no plugin), mostre o aviso e pergunte se pode atualizar: com o sim, leia `${CLAUDE_PLUGIN_ROOT}/templates/app/workflows/<arquivo>` com **Read**, grave por cima de `.github/workflows/<arquivo>` com **Write**, mostre o que muda e siga para o gate abaixo (o PR leva só `.github/workflows`).
 
 Se `changed` não estiver vazio, abra o gate:
 
@@ -115,6 +168,8 @@ Rode `node ${CLAUDE_PLUGIN_ROOT}/scripts/whiz-check.mjs .`. Ele confere, sem mud
 3. o PR está aberto, não é rascunho e não tem a label `fsf:segurar`.
 
 Para ligar, **a pessoa** cria a variável `FSF_AUTOMERGE` = `dev` em *Settings → Secrets and variables → Actions → Variables*. Você não cria nem muda variável. Ligado, o `whiz-check` cobra mais dois checks: `merge-automatico-token` (o merge usa o `FSF_WHIZ_TOKEN`; um merge pelo `GITHUB_TOKEN` não dispara o `fsf-gates`, o CI da `main` nem o release-please) e informa `ci-obrigatorio` (se o ruleset da `main` exige o CI). Não recomende ligar o CI obrigatório sem mais nada: o Release PR, aberto pelo `GITHUB_TOKEN`, não roda CI e ficaria travado. A trava do CI é o próprio passo de merge, que confere o CI do commit. Para segurar um PR, a label `fsf:segurar`. Para desligar, apagar a variável. A spec continua com o merge humano: o merge automático vale só para o PR de código.
+
+**Achados do review (v12, ligado por padrão).** Depois do review, se ele aponta Bloqueia ou Importante (ou o parecer da spec tem ❌), o Mr. Whiz dispara uma nova execução que corrige no mesmo PR, com as regras de `instrucoes/achados-do-review.md` (nada do que a spec aprovou muda; decisões de produto ficam para a pessoa), roda os testes, espera o CI e revisa de novo. São no máximo 2 rodadas, e nunca depois de um merge ou num pedido `/whiz`. Cada rodada custa mais uma ida de dev, testes e review. Para desligar, **a pessoa** cria a variável `FSF_WHIZ_ACHADOS` = `manual`. Com `FSF_AUTOMERGE=dev`, um review sem Bloqueia mergeia antes: os Importantes ficam nas issues.
 
 **Spec pelo Mr. Whiz (ligada por padrão).** O check `spec-automatica` diz se está ligada. Quando o PR do protótipo é mergeado, o Mr. Whiz roda `/fsf:spec` no Actions, abre o PR `docs/spec-<n>-…` e roda o `/fsf:review` nele (o parecer de gate de spec). **O Mr. Whiz nunca mergeia o PR da spec**, nem com `FSF_AUTOMERGE=dev`: o passo de merge só existe na etapa dev. Sem ninguém para consultar, a spec segue as recomendações e marca cada escolha com `(escolha do Mr. Whiz)` em "Decisões e riscos"; o parecer lista todas, para a pessoa decidir no merge. Para desligar, **a pessoa** cria a variável `FSF_WHIZ_SPEC` = `manual` (a spec volta a ser `/fsf:spec` à mão). Para rodar à mão: `/fsf:whiz <n> spec`, ou *Run workflow* com a story e a etapa `spec`.
 
@@ -144,8 +199,9 @@ Responda curto:
   1. o merge do PR do protótipo aplica `design:approved` e dispara o Mr. Whiz na etapa spec: ele escreve a spec, abre o PR e dá o parecer. **O merge do PR da spec é seu** (com `FSF_WHIZ_SPEC=manual`, a spec é à mão);
   2. o merge do PR da spec aplica `ready-for-dev` e dispara o Mr. Whiz na etapa dev: ele roda dev, testes e review;
   3. o PR fica com o review comentado, esperando o **seu merge** ou, com `FSF_AUTOMERGE=dev`, o Mr. Whiz mergeia sozinho (sem bloqueio no review e com o CI verde).
-  4. Com "Bloqueia": corrija no PR com `/fsf:dev <story>` e peça o review de novo com `/fsf:whiz <story> review`.
+  4. **Achados do review (v12):** com Bloqueia ou Importante (ou ❌ no parecer da spec), o Mr. Whiz corrige no mesmo PR (`/fsf:dev <n> --achados` ou `/fsf:spec <n> --achados`), roda os testes, espera o CI e revisa de novo, em até 2 rodadas. Depois disso, ou com a variável `FSF_WHIZ_ACHADOS=manual`, corrija com `/fsf:dev <story>` e peça o review de novo com `/fsf:whiz <story> review`.
   5. **Para pedir uma mudança sem abrir o Claude**: comente `/whiz <o que mudar>` no PR (protótipo, spec ou código). O Mr. Whiz reage com 👀, ajusta no mesmo PR, revisa de novo e responde. Se o pedido muda o que já foi aprovado, ele volta à etapa no mesmo PR, registra em "Alterações depois da aprovação" e o merge fica com você.
+- Sem o Actions (ou com ele falhando): `/fsf:whiz local <story>` roda o mesmo ciclo nesta máquina, em subagentes, e trabalha nos achados do review.
 - Como acompanhar: `/fsf:whiz status`. Para disparar à mão: `/fsf:whiz <story>` (dev) ou `/fsf:whiz <story> spec`.
 - **Stories aprovadas antes da instalação.** Confira `stories[]` do status do passo 1: a story `design-approved` (sem PR de spec) ou `ready-for-dev` (sem PR de código) teve o merge **antes** de o Mr. Whiz existir no repo, e o Mr. Whiz nunca vai disparar sozinho para ela. Liste cada uma com o comando: `/fsf:whiz <n> spec` (design-approved) ou `/fsf:whiz <n>` (ready-for-dev). Não dispare sem a pessoa pedir.
 

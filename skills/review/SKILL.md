@@ -11,7 +11,9 @@ Você revisa o PR de uma story **sem ter escrito o código**. Uma revisão indep
 
 > **Independência:** rode o `/fsf:review` numa **sessão nova** do Claude Code (outra janela, ou `/clear` antes), nunca na mesma conversa que implementou a story. Se esta conversa escreveu o código do PR, diga isso e peça para rodar numa sessão nova: não revise.
 >
-> A revisão é feita **por você, neste turno**, e não por um subagente. O resultado de um subagente chega num turno seguinte, em que as permissões desta skill já não valem, e o review não seria publicado. Você **não aprova nem mergeia**: isso é o gate humano. Responda sempre em PT-BR.
+> A revisão é feita **por você, neste turno**: não delegue a outro subagente. O resultado de um subagente chega num turno seguinte, em que as permissões desta skill já não valem, e o review não seria publicado. Você **não aprova nem mergeia**: isso é o gate humano. Responda sempre em PT-BR.
+>
+> **Mr. Whiz local** (`whizOnde: "local"` no status): você **é** o subagente de contexto zerado que o `/fsf:whiz local` abriu só para o review. Não escreveu o código nem a spec: revise e publique neste mesmo turno, sem perguntar nada (ninguém responde). A sessão que orquestra lê o veredito e, só com `--automerge`, faz o merge.
 
 PR pedido: `$ARGUMENTS`
 
@@ -25,7 +27,7 @@ PR pedido: `$ARGUMENTS`
    - `next.command` é `/fsf:testes <n>` para essa story → os testes de aceite ainda não existem. Diga para rodar `/fsf:testes <n>` antes e **pare**: não se revisa código sem teste de aceite.
 2. Com GitHub: `gh pr view <PR> --json number,title,url,headRefName,headRefOid,body,author` e `gh pr checks <PR>`. Guarde o `headRefName`, o `headRefOid` (o commit que você revisa) e a situação do CI.
    **Sem GitHub** (`github` diferente de `"ok"`): a revisão é local. O "PR" é o branch `feat/<n>-<slug>` contra o branch padrão, e o resultado fica só em arquivo.
-3. `node ${CLAUDE_PLUGIN_ROOT}/scripts/sync.mjs . --to <headRefName>`. Com `blocking: true`, mostre o `reason` e pergunte.
+3. `node ${CLAUDE_PLUGIN_ROOT}/scripts/sync.mjs . --to <headRefName>`. Com `blocking: true`, mostre o `reason` e pergunte. No Mr. Whiz (`rodandoNoWhiz: true`), não há a quem perguntar: pare com `Parei: <reason>`.
 4. Procure no corpo do PR o marcador `<!-- fsf:gate stage=<etapa> … -->`:
    - `stage=spec` → é um **PR de gate de spec**: siga a seção **Parecer no gate de spec** (no fim deste arquivo) no lugar dos passos 1 a 4.
    - outra etapa que não `dev` (discovery, prd, prototipo…) → diga que o parecer dessa etapa ainda não existe (o plano está em `docs/revisao-assistida.md` do repo da fábrica) e **pare**.

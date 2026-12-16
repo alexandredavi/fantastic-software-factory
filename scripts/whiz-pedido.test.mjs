@@ -201,13 +201,13 @@ test("pré-checagem: 👀 só no pedido atendido; recusa responde no PR; STORY/E
 
 test("o checkout do pedido é o branch do PR, e o push volta para ele (sem PR novo)", () => {
   assert.match(WF, /uses: actions\/checkout@v5\n[\s\S]*?ref: \$\{\{ steps\.pre\.outputs\.branch \}\}/);
-  assert.match(WF, /prompt: "\/fsf:dev \$\{\{ env\.STORY \}\}\$\{\{ env\.MODO == 'pedido' && ' --pedido' \|\| '' \}\}"/);
-  assert.match(WF, /prompt: "\/fsf:spec \$\{\{ env\.STORY \}\} --pedido"/);
+  assert.match(WF, /prompt: "\/fsf:dev \$\{\{ env\.STORY \}\}\$\{\{ env\.MODO == 'pedido' && ' --pedido' \|\| env\.MODO == 'achados' && ' --achados' \|\| '' \}\}"/);
+  assert.match(WF, /prompt: "\/fsf:spec \$\{\{ env\.STORY \}\} --\$\{\{ env\.MODO \}\}"/);
   assert.match(WF, /prompt: "\/fsf:prototipo \$\{\{ env\.STORY \}\} --pedido"/);
   // feat/*: dev → testes → CI → review; sem commit novo, nada disso roda de novo
-  assert.match(WF, /name: Testes de aceite[\s\S]*?if: [^\n]*\(env\.MODO != 'pedido' \|\| steps\.dev_pr\.outputs\.mudou == 'true'\)/);
-  assert.match(WF, /name: Esperar o CI do PR[\s\S]*?if: [^\n]*\(env\.MODO != 'pedido' \|\| steps\.mudou\.outputs\.mudou == 'true'\)/);
-  assert.match(WF, /name: PR da spec[\s\S]*?if: [^\n]*\(env\.MODO != 'pedido' \|\| steps\.mudou\.outputs\.mudou == 'true'\)/);
+  assert.match(WF, /name: Testes de aceite[\s\S]*?if: [^\n]*\(env\.MODO == 'etapa' \|\| steps\.dev_pr\.outputs\.mudou == 'true'\)/);
+  assert.match(WF, /name: Esperar o CI do PR[\s\S]*?if: [^\n]*\(env\.MODO == 'etapa' \|\| steps\.mudou\.outputs\.mudou == 'true'\)/);
+  assert.match(WF, /name: PR da spec[\s\S]*?if: [^\n]*\(env\.MODO == 'etapa' \|\| steps\.mudou\.outputs\.mudou == 'true'\)/);
 });
 
 const decisao = { acao: "atender", tipo: "issue", comentario: 9001, autor: "alexandredavi", url: "https://github.com/x/y/pull/53#issuecomment-9001", pr: 53, etapa: "dev", story: 12, branch: "feat/12-a", sha: "a".repeat(40) };

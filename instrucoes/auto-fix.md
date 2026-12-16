@@ -11,6 +11,7 @@ Logo depois de o `gate.mjs` devolver `opened: true` com `url` (PR novo, `existed
 O Auto-fix é do **app desktop do Claude Code**: o app acorda esta sessão quando o CI do PR falhar, quando houver conflito e quando chegar comentário de revisão.
 
 1. **No GitHub Actions** (o Mr. Whiz; a variável `GITHUB_ACTIONS` existe) → não tente. Pule em silêncio.
+   **No Mr. Whiz local** (`whizOnde: "local"` no status da etapa: você é um subagente do `/fsf:whiz local`) → também não tente: quem liga o Auto-fix, no fim, é a sessão que orquestra. Pule em silêncio.
 2. Carregue as ferramentas com a ferramenta **ToolSearch**, numa chamada só: `select:mcp__ccd_pr__get_status,mcp__ccd_pr__bind_pr,mcp__ccd_pr__set_monitor,mcp__ccd_pr__unbind_pr`. Se `mcp__ccd_pr__bind_pr` e `mcp__ccd_pr__set_monitor` não vierem (CLI no terminal, outro cliente), pule o resto e diga, no fechamento, uma linha: `Auto-fix: indisponível fora do app desktop do Claude Code; acompanhe o CI no PR.`
 3. Chame `mcp__ccd_pr__get_status`.
    - Nenhum PR ligado → `mcp__ccd_pr__bind_pr` com a `url` do JSON do gate.

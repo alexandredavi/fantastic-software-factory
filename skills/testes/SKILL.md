@@ -15,7 +15,7 @@ Story pedida: `$ARGUMENTS`
 
 > **Nunca edite os arquivos do plugin** (tudo em `${CLAUDE_PLUGIN_ROOT}`: scripts, templates e skills). Se um script da fábrica falhar, mostre o erro e pare: quem corrige o plugin é quem o mantém, não a etapa.
 
-> **Parar antes do fim**: se esta etapa parar sem atualizar o PR (pré-checagem, comando negado, erro), a resposta final começa com `Parei: <motivo em uma frase>`. Para ler ou listar arquivos, use **Read**, **Glob** e **Grep**: `ls`, `cat`, `find` e `gh` não estão liberados no Mr. Whiz. No Mr. Whiz (`rodandoNoWhiz: true` no status) ninguém lê a conversa: a frase vai para o resumo do job, e o diário é registrado com `--resultado falhou` mesmo numa parada da pré-checagem.
+> **Parar antes do fim**: se esta etapa parar sem atualizar o PR (pré-checagem, comando negado, erro), a resposta final começa com `Parei: <motivo em uma frase>`. Para ler ou listar arquivos, use **Read**, **Glob** e **Grep**: `ls`, `cat`, `find` e `gh` não estão liberados no Mr. Whiz. No Mr. Whiz (`rodandoNoWhiz: true` no status) ninguém lê a conversa: a frase vai para o resumo do job (no Mr. Whiz local, `whizOnde: "local"`, para a sessão que orquestra), e o diário é registrado com `--resultado falhou` mesmo numa parada da pré-checagem.
 
 ## 0. Pré-checagem
 

@@ -20,6 +20,7 @@ import { homedir, tmpdir, userInfo } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { gh, parseArgs, print } from "./lib.mjs";
+import { whizLocal } from "./whiz-local.mjs";
 
 export const REPO_PADRAO = "alexandredavi/fantastic-software-factory";
 export const ETAPAS = ["discovery", "prd", "backlog", "setup", "design-system", "prototipo", "spec", "dev", "testes", "review", "deploy", "release", "whiz"];
@@ -28,6 +29,8 @@ export const SECOES = ["Resultado", "Retrabalho", "Atritos", "Desvios", "Sugest�
 const LIMITE_RELATO = 6000;
 const CONFIAVEIS = ["OWNER", "MEMBER", "COLLABORATOR"];
 const DIR = join(".fsf", "diario");
+// Onde a etapa rodou: à mão, no Mr. Whiz do GitHub Actions ou no Mr. Whiz local (/fsf:whiz local <n>).
+export const ONDES = { local: "local", whiz: "Mr. Whiz (GitHub Actions)", "whiz-local": "Mr. Whiz local (subagentes nesta máquina)" };
 
 const escaparRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -92,10 +95,10 @@ export function montarEntrada({ etapa, resultado, story, produto, plugin, onde, 
   if (texto.length > LIMITE_RELATO) texto = texto.slice(0, LIMITE_RELATO) + "\n\n_(relato cortado)_";
 
   const linhas = [
-    marcador({ etapa, resultado, story, plugin, onde: onde === "whiz" ? "whiz" : "local" }),
+    marcador({ etapa, resultado, story, plugin, onde: ONDES[onde] ? onde : "local" }),
     `### ${etapa}${story ? ` · story ${story}` : ""} · ${resultado}`,
     "",
-    `**Produto:** ${produto} · **Plugin:** ${plugin} · **Onde:** ${onde === "whiz" ? "Mr. Whiz (GitHub Actions)" : "local"}${minutos ? ` · **Duração:** ~${minutos} min` : ""}`,
+    `**Produto:** ${produto} · **Plugin:** ${plugin} · **Onde:** ${ONDES[onde] ?? "local"}${minutos ? ` · **Duração:** ~${minutos} min` : ""}`,
     "",
     "#### Fatos dos scripts",
     "",
@@ -191,7 +194,7 @@ export function registrar(opts = {}) {
   const repoInfo = jsonDe(gh(cwd, "repo", "view", "--json", "nameWithOwner,visibility"));
   const publico = repoInfo?.visibility === "PUBLIC";
   const corpo = montarEntrada({
-    etapa, resultado, story, plugin: versaoDoPlugin(), onde: env.GITHUB_ACTIONS === "true" ? "whiz" : "local",
+    etapa, resultado, story, plugin: versaoDoPlugin(), onde: env.GITHUB_ACTIONS === "true" ? "whiz" : whizLocal(cwd) ? "whiz-local" : "local",
     produto: publico ? repoInfo.nameWithOwner : "repo privado", fatos, relato, agora,
   });
 

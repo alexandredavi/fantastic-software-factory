@@ -27,7 +27,7 @@ node ${CLAUDE_PLUGIN_ROOT}/scripts/status.mjs .
 - `sync` com `blocking: true` → mostre o `reason` e pergunte antes de seguir. No Mr. Whiz (`rodandoNoWhiz: true`), não há a quem perguntar: pare com o `reason` (registre o diário com `--resultado falhou`).
 - Story: o número em `$ARGUMENTS`; ou, se o `next.command` for `/fsf:spec <n>`, esse `<n>`.
 - `next.action` = `wait` para esta story → **o Mr. Whiz já escreve esta spec** no GitHub Actions. Sem `--local` em `$ARGUMENTS`, diga isso, mostre o `next.reason` e **pare** (sem diário): rodar aqui ao mesmo tempo duplica o trabalho e os dois brigam pelo mesmo branch. Com `--local` (o Mr. Whiz não rodou ou falhou), siga.
-- `rodandoNoWhiz: true` → esta execução é o Mr. Whiz, no GitHub Actions: siga a seção **Sem como perguntar** abaixo durante toda a etapa.
+- `rodandoNoWhiz: true` → esta execução é o Mr. Whiz, no GitHub Actions ou nesta máquina (`whizOnde: "local"`, um subagente do `/fsf:whiz local`): siga a seção **Sem como perguntar** abaixo durante toda a etapa.
 - **`--pedido` em `$ARGUMENTS`** (o Mr. Whiz atendendo um comentário `/whiz <o que mudar>` no PR da spec (`docs/spec-<n>-…`) da story): leia `${CLAUDE_PLUGIN_ROOT}/instrucoes/pedido-no-pr.md` com a ferramenta **Read** e siga-o durante toda a etapa. Ele diz como ir para o PR aberto, ajustar ou voltar a uma etapa já aprovada sem mudar nada em silêncio, e responder em `.fsf/resposta-pedido.md`.
 - Em `specs[]`, encontre a spec da story. O `status` dela (no branch padrão) diz o que já foi aprovado:
   - `design` → protótipo aprovado: siga.

@@ -15,7 +15,7 @@ Story pedida: `$ARGUMENTS`
 
 > **Nunca edite os arquivos do plugin** (tudo em `${CLAUDE_PLUGIN_ROOT}`: scripts, templates e skills). Se um script da fábrica falhar, mostre o erro e pare: quem corrige o plugin é quem o mantém, não a etapa.
 
-> **Parar sem o PR**: sempre que esta etapa parar antes de abrir o PR (pré-checagem, comando negado, dependência, erro), a resposta final começa com `Parei: <motivo em uma frase>`. No Mr. Whiz (`rodandoNoWhiz: true` no status) ninguém lê a conversa: essa frase vai para o resumo do job, que fica vermelho sem o PR, e o diário é registrado com `--resultado falhou` mesmo numa parada da pré-checagem.
+> **Parar sem o PR**: sempre que esta etapa parar antes de abrir o PR (pré-checagem, comando negado, dependência, erro), a resposta final começa com `Parei: <motivo em uma frase>`. No Mr. Whiz (`rodandoNoWhiz: true` no status) ninguém lê a conversa: essa frase vai para o resumo do job, que fica vermelho sem o PR (no Mr. Whiz local, `whizOnde: "local"`, para a sessão que orquestra, que para ali), e o diário é registrado com `--resultado falhou` mesmo numa parada da pré-checagem.
 
 ## 0. Pré-checagem
 

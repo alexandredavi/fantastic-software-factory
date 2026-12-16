@@ -796,3 +796,19 @@ No `lida`, os PRs do Mr. Whiz ([lida#53](https://github.com/alexandredavi/lida/p
 **Corpo do PR.** Com o Mr. Whiz v11 no produto, o `gate.mjs` põe nos PRs de protótipo, spec e código a linha "Pedir uma mudança sem abrir o Claude: comente neste PR `/whiz <o que mudar>`".
 
 **Não testado de ponta a ponta:** o workflow não rodou no GitHub Actions (não há produto de teste com o v11). Ficam por conferir ao vivo: a `claude-code-action@v1` com `prompt` num evento `issue_comment` (o modo de automação, sem tentar o modo de menção), a reação e a resposta em thread pelo `GITHUB_TOKEN` num comentário de linha, o `$GITHUB_ENV` alimentando o `env.` nas expressões dos passos seguintes, e a fila do GitHub com três pedidos seguidos no mesmo PR. O `pull_request_review_comment` roda o arquivo do workflow como está no branch do PR: um PR aberto antes da v11 só atende o comentário na conversa (o `issue_comment` usa o workflow da `main`).
+
+## 2026-12-16 — Mr. Whiz local (`/fsf:whiz local <n>`)
+
+No Fuça (repo privado), a story #7 passou por dev, testes e review à mão, uma etapa por vez. A pessoa quer as três sempre juntas e, depois do review, o trabalho nos achados. Hoje isso só existe no Mr. Whiz do GitHub Actions. Versão 0.13.0.
+
+| Problema | Correção | Prova |
+|---|---|---|
+| Sem o Actions, dev → testes → review dependia da pessoa disparar cada etapa | `/fsf:whiz local <n> [--automerge]`: esta sessão orquestra e cada etapa roda num subagente de contexto zerado, um de cada vez. Com o protótipo aprovado: spec e parecer, e para no PR da spec. Com a spec aprovada: dev, testes, CI (`gh pr checks --watch`) e review | `whiz-local.test.mjs` (seção `local` da skill e `allowed-tools`) |
+| As etapas só sabiam que ninguém respondia no Actions (`GITHUB_WORKFLOW=fsf-whiz`) | `scripts/whiz-local.mjs iniciar` grava `.fsf/whiz-local.json`. Com ele ativo e dentro do prazo (6 h), o `status.mjs` devolve `rodandoNoWhiz: true` e `whizOnde: "local"`, e o diário registra `onde=whiz-local`. `encerrar` desliga sem apagar o arquivo | `whiz-local.test.mjs`: prazo, encerrar, recusa no Actions e outra story em andamento, `collect` com e sem o modo |
+| Depois do review, os achados ficavam para a pessoa | Até 2 rodadas: com Bloqueia ou Importante no `.fsf/review-<pr>.md`, um subagente de dev corrige no mesmo PR, e testes, CI e review rodam de novo. No PR da spec, os ❌ do parecer voltam à spec, mas "O que só você decide" continua sendo da pessoa | `whiz-local.test.mjs` (a skill) |
+| Merge automático local | Só com `--automerge` e só na etapa dev. O `whiz-local.mjs merge` aplica as travas do passo de merge do `fsf-whiz.yml`: review deste ciclo (depois do `whiz-local.mjs review`) com `bloqueia=nao` no commit atual, CI verde, PR aberto, sem rascunho, sem `fsf:segurar` e sem "Alterações depois da aprovação" novas. O modelo nunca roda `gh pr merge` | `whiz-local.test.mjs`: cada trava |
+| O review proibia subagente | O `/fsf:review` reconhece que é o subagente de review do Mr. Whiz local e publica no mesmo turno. O `auto-fix.md` é pulado nos subagentes: quem liga o Auto-fix, no fim, é a sessão que orquestra | `whiz-local.test.mjs` |
+
+**Desenho.** Foram avaliadas duas opções: um script que chama `claude -p` por etapa e subagentes na própria sessão. A pessoa escolheu os subagentes. O review continua independente porque o subagente do review não viu o código ser escrito.
+
+**Não testado de ponta a ponta:** o ciclo não rodou num produto. Ficam por conferir ao vivo: os subagentes chamando a skill pela ferramenta Skill (com a leitura do SKILL.md como plano B), as permissões dos comandos das etapas dentro dos subagentes (fora do modo automático, o app pede aprovação) e o `gh pr checks --watch` em CI longo.

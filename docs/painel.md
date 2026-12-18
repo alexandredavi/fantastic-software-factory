@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Proposta (18/12/2026), com decisões em aberto (§9) |
+| **Status** | Proposta (18/12/2026). D1 a D5 seguem as recomendações (§9); a P1 começa por elas |
 | **Comando** | `/fsf:painel` (nome provisório) |
 | **Referência** | Um kanban de sessões do Claude Code de uso interno de um colega, ligado ao Jira. Serve só de ideia: o painel é escrito do zero (design.md, Q4) |
 
@@ -85,9 +85,20 @@ Ao abrir um card: a spec (Produto, Design e Técnica), os critérios de aceite c
 
 - **Abrir a sessão da etapa.** Nas etapas com uma pessoa, o card tem "Abrir sessão", que roda o comando da etapa (o mesmo do `next`, por exemplo `/fsf:prototipo 12`) numa sessão do Claude Code ligada ao card. Depois, "Continuar" retoma a mesma sessão.
 - **Pedido de mudança.** Num PR aberto da story, "Pedir mudança" é o equivalente local do comentário `/whiz`: abre uma sessão com `/fsf:prototipo <n> --pedido` (ou spec, ou dev).
-- **Etapas de agente.** Spec, dev, testes e review não abrem sessão: mostram a execução do Mr. Whiz. Sem o Actions, "Rodar aqui" dispara o `/fsf:whiz local <n>`, que também aparece só para leitura.
+- **Etapas de agente.** Spec, dev, testes e review não abrem sessão: mostram a execução do Mr. Whiz, no Actions ou nesta máquina (§5.1).
 - **Atenção.** Uma sessão que terminou o turno com uma pergunta, ou que espera uma permissão, vai para "Aguardando você".
 - **Onde fica o vínculo.** `.fsf/painel/sessoes.json` no produto, fora do git (como o `.fsf/diario`): `sessionId → { story, etapa, criada }`. As conversas continuam nos `.jsonl` do próprio Claude Code. O painel não tem banco.
+
+### 5.1 O Mr. Whiz pelo painel
+
+O painel é um **segundo motor** do Mr. Whiz, não um substituto do Actions (D5).
+
+- **Actions continua o padrão.** Só ele reage aos eventos com a máquina desligada (merge do protótipo, label `ready-for-dev`, comentário `/whiz`), roda várias stories em paralelo, uma por runner, e não depende de ninguém com o painel aberto.
+- **"Rodar aqui", por story.** Nas etapas de agente, o card oferece o `/fsf:whiz local <n>` (ou `local <n> review`): o mesmo ciclo do Actions nesta máquina, cada etapa num subagente de contexto zerado, com o estado em `.fsf/whiz-local.json` e o merge pelas travas do `whiz-local.mjs`. O painel mostra cada subagente (etapa, estado e ferramentas chamadas), só para leitura.
+- **Piloto local (opcional).** Com o painel aberto, quando o `status.mjs` mostra uma story pronta para a spec ou para o dev, o painel dispara o modo local, uma story por vez (o `whiz-local.mjs` já recusa uma segunda em andamento). Faz sentido sem o Mr. Whiz instalado no Actions: com os dois ligados, a mesma etapa rodaria duas vezes, e o painel recusa ligar o piloto local nesse caso.
+- **O que não muda.** O `fsf-gates.yml` continua no Actions (as labels no merge não usam modelo). O merge continua seu, ou do Mr. Whiz só com `--automerge` e as mesmas travas. O pedido `/whiz` por comentário no PR continua sendo do Actions; no painel, o equivalente é "Pedir mudança" (§5).
+- **O que se ganha.** Você lê o que o agente fez sem abrir os logs do Actions, roda no login do Claude Code da máquina (sem `ANTHROPIC_API_KEY` nem `CLAUDE_CODE_OAUTH_TOKEN` no repositório) e não espera runner.
+- **Paralelismo local fica de fora.** Várias stories ao mesmo tempo nesta máquina pediriam um worktree por story e sessões concorrendo pela mesma máquina, que é o problema que motivou o "small batch" (§2). Se um dia fizer falta, é uma decisão própria.
 
 **Limite conhecido (o mesmo da referência).** As sessões criadas pelo painel são execuções próprias do Claude Code. Elas usam o login, as skills e os plugins da máquina, mas não aparecem ao vivo no app desktop, e o painel não espelha as sessões abertas no desktop.
 
@@ -113,12 +124,14 @@ O que falta é justamente a parte específica da fábrica: a hierarquia, os gate
 |---|---|---|
 | P1 | Painel só leitura: linha de produção, aguardando você e detalhe da story, sobre o `status.mjs` e o `gh run list`. Cada ação é um link (PR, Actions) ou o comando para copiar | "Onde está cada coisa" e "o que precisa de mim", sem nenhuma sessão nova |
 | P2 | Sessões nas etapas com uma pessoa: abrir, continuar, pedir mudança, permissões e o sinal de atenção | O human in the loop a partir do card |
-| P3 | Execuções de agente legíveis: os subagentes do Mr. Whiz local e o resumo dos jobs do Actions | Ler o que o agente fez sem conversar com ele |
+| P3 | O Mr. Whiz pelo painel (§5.1): "Rodar aqui" e os subagentes do modo local legíveis, o resumo dos jobs do Actions e, depois, o piloto local | Ler o que o agente fez sem conversar com ele, e rodar sem o Actions |
 | P4 | O quadro (4.3) e vários produtos no mesmo painel | — |
 
 A P1 já entrega a maior parte do valor e não depende da decisão do motor.
 
-## 9. Decisões em aberto
+## 9. Decisões
+
+D1 a D4 seguem a recomendação (aprovada em 18/12/2026 para começar a P1); a D2 só pesa a partir da P2.
 
 | ID | Decisão | Opções | Recomendação |
 |---|---|---|---|
@@ -126,6 +139,7 @@ A P1 já entrega a maior parte do valor e não depende da decisão do motor.
 | D2 | Motor das sessões | (a) Claude Agent SDK, como a referência: permissões (`canUseTool`), fila de mensagens, interrupção e `resume` prontos. É a primeira dependência de runtime do plugin, instalada fora dele (num cache do usuário) e com versão fixada. (b) A CLI `claude -p` com `--input-format stream-json --output-format stream-json` e `--resume`, como subprocesso: sem dependência, mas o pedido de permissão interativo exige uma ferramenta MCP de permissão própria | (a): permissão e interrupção são o centro de uma sessão com uma pessoa no loop, e a referência já mostrou que o SDK resolve isso. Decidir antes da P2 |
 | D3 | Um produto por painel ou vários | O painel sobe no diretório de um produto, ou lista os produtos da máquina | Um por painel na P1; vários na P4 |
 | D4 | Nome | `/fsf:painel`, `/fsf:linha`, `/fsf:ui` | `/fsf:painel` |
+| D5 | O painel orquestra o Mr. Whiz? | Só mostra o do Actions; substitui o Actions; ou vira um segundo motor | **Decidido (18/12/2026):** segundo motor. O Actions continua o padrão; o painel oferece "Rodar aqui" por story e, opcional, o piloto local, uma story por vez (§5.1) |
 
 ## 10. Fora de escopo
 

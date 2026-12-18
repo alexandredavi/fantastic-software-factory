@@ -852,3 +852,17 @@ O check "Evals das skills" ficou vermelho no `main` desde a 0.14.0: o `prototipo
 Nenhum grader nem gate mudou.
 
 **Não testado de ponta a ponta:** os evals rodam no CI deste PR. O caminho de produto antigo (`ensure.mjs componentes`) segue sem cobertura de eval: no sandbox, o mkdir pelo Bash falha.
+
+## 2026-12-18 — Painel da fábrica, P1 (0.15.0)
+
+A pessoa queria uma interface para a fábrica orientada a roadmap: a hierarquia épico → story → etapas, e o que depende dela, sem abrir o GitHub issue por issue. A proposta e as decisões estão em [`docs/painel.md`](painel.md). Esta versão entrega a P1, só leitura.
+
+| Problema | Correção | Prova |
+|---|---|---|
+| O `status.mjs` não sabia o épico de cada story, então não dava para agrupar | O `gh issue list` traz o `body`, e cada story ganha `epic`, lido do `**Épico:** #n` que o `/fsf:backlog` escreve (`epicoDaStory`). A saída ganha `epics[]` | `status.test.mjs`: story com e sem épico |
+| Ver onde está cada story pedia o `/fsf:status` e o GitHub | `/fsf:painel` sobe `scripts/painel.mjs`: um servidor local sem dependências que serve a linha de produção (stories × Protótipo, Spec, Dev, Testes, Review, Merge, agrupadas por épico, com a fundação do produto em cima), "Aguardando você" e o detalhe da story, com o link do PR e o comando para copiar. A página se atualiza a cada 30 s | `painel.test.mjs`: as seis etapas de cada estágio, Mr. Whiz no Actions e nesta máquina, a ordem de "Aguardando você", a fundação e o grupo "Sem épico"; Chromium headless num produto de teste |
+| O Mr. Whiz no Actions só se via na aba Actions | O painel lista as execuções recentes do `fsf-whiz.yml` (`gh run list`) e liga à story as disparadas pela label `ready-for-dev`. Cada story oferece "Rodar aqui" (`/fsf:whiz local <n>`, D5) só quando isso não duplica trabalho: nada com a story rodando no Actions, com o modo local ocupado ou com o review já liberado | `painel.test.mjs` |
+| O próximo passo de um merge mostrava o comando da etapa (por exemplo `/fsf:deploy`) como se fosse para rodar de novo | O comando do próximo passo só aparece para copiar quando a ação é rodar; num merge, aparece o link do PR | `painel.test.mjs` |
+| Um servidor local é alcançável por qualquer site aberto no navegador | Só `127.0.0.1`; `Host` e `Origin` precisam ser do próprio painel (barra DNS rebinding), `sec-fetch-site: cross-site` é recusado, só GET e HEAD, só três arquivos estáticos, CSP sem script inline e `nosniff`. A interface escreve tudo por `textContent` (o título de uma issue é texto de quem tem acesso ao repo) e só abre links `https` | `painel.test.mjs`: Host e Origin de fora, POST, caminho desconhecido, nada de `innerHTML` no `app.js` |
+
+**Não testado de ponta a ponta:** o painel só rodou num produto de teste com as fixtures do `gh` (`FSF_GH_FIXTURE` e `FSF_RUNS_FIXTURE`). Ficam por conferir num produto real: o `gh run list` de verdade, o `--abrir` no macOS e no Windows, e o tempo da coleta num repo com muitas issues.

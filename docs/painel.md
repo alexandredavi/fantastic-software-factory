@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Proposta (18/12/2026). D1 a D5 seguem as recomendações (§9); a P1 começa por elas |
+| **Status** | P1 implementada na 0.15.0 (18/12/2026): `/fsf:painel`, só leitura. D1 a D5 seguem as recomendações (§9); P2 a P4 continuam propostas |
 | **Comando** | `/fsf:painel` (nome provisório) |
 | **Referência** | Um kanban de sessões do Claude Code de uso interno de um colega, ligado ao Jira. Serve só de ideia: o painel é escrito do zero (design.md, Q4) |
 
@@ -104,8 +104,9 @@ O painel é um **segundo motor** do Mr. Whiz, não um substituto do Actions (D5)
 
 ## 6. Arquitetura
 
-- `/fsf:painel` (uma skill) sobe `node ${CLAUDE_PLUGIN_ROOT}/scripts/painel/server.mjs` no diretório do produto, só em `127.0.0.1`, confere `Host` e `Origin` e abre o navegador.
-- `GET /api/estado` devolve o `collect()` do `status.mjs` (com o épico de cada story), recalculado a cada poucos segundos e sob demanda. `GET /api/execucoes` lê o `gh run list` e o estado do Mr. Whiz local. As rotas de sessão ficam em `/api/sessoes`.
+- `/fsf:painel` (uma skill) sobe `node ${CLAUDE_PLUGIN_ROOT}/scripts/painel.mjs servir . --abrir` no diretório do produto, só em `127.0.0.1` (porta 4317 ou a próxima livre), confere `Host` e `Origin`, recusa escrita e abre o navegador. O endereço e o pid ficam em `.fsf/painel/servidor.json`; `painel.mjs parar` encerra.
+- `GET /api/painel` devolve o modelo da página: o `collect()` do `status.mjs` (com o épico de cada story), o `gh run list` do `fsf-whiz.yml` e o estado do Mr. Whiz local, já convertidos em etapas, ações e "aguardando você" (`montarPainel`, função pura e testada). A coleta roda num processo filho e fica em cache por 25 s; `?atualizar` força uma nova. As rotas de sessão (P2) ficarão em `/api/sessoes`.
+- Na P1, uma execução do Actions só se liga à story quando o evento é `issues` (o título do run é o da issue). As disparadas por `workflow_dispatch` ou por comentário `/whiz` aparecem só na lista geral: ligar todas pede um `run-name` com o número da story no `fsf-whiz.yml` (P3).
 - A interface é HTML, CSS e JS sem build, servida pelo próprio servidor. Assim o plugin continua sem dependências de runtime (`package.json`).
 - **O motor das sessões** é a decisão D2 (§9).
 

@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Painel da fábrica</title>
+<link rel="stylesheet" href="/painel.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<div class="pagina">
+  <header class="topo">
+    <div class="marca">
+      <span class="mono suave">fsf · painel</span>
+      <h1 id="produto">Carregando…</h1>
+    </div>
+    <div class="topo-acoes">
+      <span id="whiz" class="chip" hidden></span>
+      <button id="contador" class="botao botao-atencao" type="button" hidden></button>
+    </div>
+  </header>
+
+  <div id="erro" class="erro" role="alert" hidden></div>
+  <div id="aviso" class="aviso" role="status" hidden></div>
+  <section id="proximo" class="proximo" aria-label="Próximo passo" hidden></section>
+
+  <nav class="abas" aria-label="Visão">
+    <button type="button" data-visao="linha" aria-pressed="true">Linha de produção</button>
+    <button type="button" data-visao="aguardando" aria-pressed="false">Aguardando você</button>
+  </nav>
+
+  <div class="corpo">
+    <main id="conteudo" class="conteudo" aria-live="polite"></main>
+    <aside id="detalhe" class="detalhe" aria-label="Detalhe da story"></aside>
+  </div>
+
+  <footer class="rodape">
+    <span id="atualizado" class="suave"></span>
+    <button id="atualizar" type="button" class="botao botao-secundario">Atualizar</button>
+    <span class="suave">Só leitura: o gate continua sendo o merge do PR, no GitHub.</span>
+  </footer>
+</div>
+</body>
+</html>

@@ -549,3 +549,13 @@ test("Neon: sem o /fsf:deploy (sem banco nos previews) ou sem ler os branches, n
   assert.equal(semBranches.neon.branchesOrfaos, null);
   assert.deepEqual(semBranches.avisos, []);
 });
+
+test("cada story traz o número do épico, lido do corpo que o /fsf:backlog escreve", () => {
+  const epico = { number: 1, title: "[C1] Registro de tempo", state: "OPEN", labels: [{ name: "type:epic" }], body: "**Capacidade:** C1" };
+  const com = { ...story(2), body: "**Como** pessoa, **quero** x, **para** y.\n\n**Épico:** #1\n\n### Critérios de aceite" };
+  const sem = { ...story(3), body: "sem épico" };
+  const s = collect(repo({ files: ALL, gh: { issues: [epico, com, sem], prs: [] } }));
+  assert.deepEqual(s.epics, [{ number: 1, title: "[C1] Registro de tempo", state: "OPEN" }]);
+  assert.equal(s.stories.find((x) => x.number === 2).epic, 1);
+  assert.equal(s.stories.find((x) => x.number === 3).epic, null);
+});

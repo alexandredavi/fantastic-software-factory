@@ -128,7 +128,7 @@ function loadGh(cwd) {
     return { available: false, reason: "repo sem remoto no GitHub ou gh sem login" };
   }
   const issues = JSON.parse(
-    run("gh", ["issue", "list", "--state", "all", "--limit", "500", "--json", "number,title,state,labels"], cwd) ?? "[]"
+    run("gh", ["issue", "list", "--state", "all", "--limit", "500", "--json", "number,title,state,labels,body"], cwd) ?? "[]"
   );
   const prs = JSON.parse(
     run("gh", ["pr", "list", "--state", "open", "--json", "number,title,url,headRefName,headRefOid,body,files,reviews,commits"], cwd) ?? "[]"
@@ -140,6 +140,12 @@ function loadGh(cwd) {
   const branchesOut = run("gh", ["api", "repos/{owner}/{repo}/branches?per_page=100", "--paginate", "--jq", ".[].name"], cwd);
   const branches = branchesOut === null ? null : branchesOut.split("\n").map((b) => b.trim()).filter(Boolean);
   return { available: true, issues, prs, variables, closedPrs, branches };
+}
+
+// O épico da story: o /fsf:backlog escreve "**Épico:** #<n>" no corpo dela (backlog.mjs, renderStoryBody).
+export function epicoDaStory(body) {
+  const m = /\*\*Épico:\*\*\s*#(\d+)/.exec(String(body ?? ""));
+  return m ? Number(m[1]) : null;
 }
 
 const labelNames = (item) => (item.labels ?? []).map((l) => (typeof l === "string" ? l : l.name));
@@ -230,7 +236,7 @@ export function collect(cwd) {
       const pr = devPr ? { number: devPr.number, url: devPr.url, head: devPr.head } : stage === gate?.stage ? { number: gate.number, url: gate.url } : null;
       const tested = stage === "in-review" && pr?.head ? hasAcceptanceTests(cwd, pr.head, s.number) : null;
       return {
-        number: s.number, title: s.title, stage, pr,
+        number: s.number, title: s.title, epic: epicoDaStory(s.body), stage, pr,
         ...(tested === null ? {} : { acceptanceTests: tested }),
         ...(devPr ? { review: devPr.review, fromWhiz: devPr.fromWhiz } : {}),
       };
@@ -269,7 +275,9 @@ export function collect(cwd) {
   const neon = gh.available && artifacts.deploy.merged ? neonBranches(prs, gh.closedPrs, gh.branches, def.name) : null;
   return {
     cwd, nome: nomeDoProduto(cwd), defaultBranch: def.name, comparedTo: def.ref, fetched: def.fetched,
-    github: gh.available ? "ok" : gh.reason, artifacts, summary, stories, specs, whiz, automerge, whizSpec, rodandoNoWhiz, whizOnde,
+    github: gh.available ? "ok" : gh.reason, artifacts, summary,
+    epics: epics.map((e) => ({ number: e.number, title: e.title, state: e.state })).sort((a, b) => a.number - b.number),
+    stories, specs, whiz, automerge, whizSpec, rodandoNoWhiz, whizOnde,
     ...(local ? { whizLocal: { story: local.story, etapa: local.etapa, automerge: local.automerge, inicio: local.inicio } } : {}),
     neon, avisos: neon?.avisos ?? [],
     next: nextStep(artifacts, stories, gh.available, def.name, { whiz: whiz && !rodandoNoWhiz, automerge, whizSpec: whizSpec && !rodandoNoWhiz, specs }),

@@ -841,9 +841,21 @@ No protótipo da story #8 do Fuça (repo privado), a tela de especificações ti
 
 **Não testado de ponta a ponta:** nenhum produto novo foi montado com o 0.14.0. O `next build` dos templates não rodou fora do Fuça (os do Fuça são os mesmos, com a prop `rotuloDaAcao` a mais).
 
+## 2026-12-18 — Evals da F2 com a semente de um produto montado (0.14.2)
+
+O check "Evals das skills" ficou vermelho no `main` desde a 0.14.0: o `prototipo-timer` caiu para 0,36 e o `spec-timer` para 0,96, e o pass rate parou em 0,8.
+
+| Problema | Correção | Prova |
+|---|---|---|
+| A semente da F2 (`scripts/eval-seeds/app.sh`) dizia ser um produto que já passou pelo `/fsf:setup`, mas não tinha o que o setup cria: nem `docs/arquitetura.md` nem, desde a 0.14.0, `src/components/estados/`. O `/fsf:prototipo` tratava o caso como um produto anterior ao 0.14.0 e rodava `ensure.mjs componentes`. O mkdir de pasta nova pelo Bash falha no sandbox do eval (ENOENT; o `diario.mjs` falhou igual), e a skill parava no passo 0, sem rota, mocks nem seção Design. O `/fsf:spec` escrevia um `docs/arquitetura.md` do zero, sem as camadas (`fsf-arch/camadas`) do template | O `build.mjs` acrescenta à semente o `docs/arquitetura.md` e os componentes de estado, copiados de `templates/` (a mesma lista `COMPONENTES_DE_ESTADO` do `setup.mjs`), para a semente não envelhecer de novo quando o setup mudar. O `review-consistencia` continua sobrescrevendo a arquitetura com a dele | `eval-seeds.test.mjs`: roda cada `seed.sh` de produto montado e confere os arquivos contra os templates (falhava nos cinco casos antes da correção) |
+
+Nenhum grader nem gate mudou.
+
+**Não testado de ponta a ponta:** os evals rodam no CI deste PR. O caminho de produto antigo (`ensure.mjs componentes`) segue sem cobertura de eval: no sandbox, o mkdir pelo Bash falha.
+
 ## 2026-12-18 — Retro da fábrica
 
-Foram analisadas 91 entradas do diário entre 03/12 e 16/12: 8 públicas do Lida (protótipo, dev, testes) e 83 pendentes do Fuça (repo privado, lidas com `--pasta`). Por etapa: 17 review, 16 protótipo, 15 spec, 15 whiz, 12 dev, 11 testes, e uma de cada para discovery, setup, PRD, backlog e design-system. Todas terminaram `ok` e nenhuma bloqueou: os problemas são de retrabalho e atrito. Versão 0.14.1.
+Foram analisadas 91 entradas do diário entre 03/12 e 16/12: 8 públicas do Lida (protótipo, dev, testes) e 83 pendentes do Fuça (repo privado, lidas com `--pasta`). Por etapa: 17 review, 16 protótipo, 15 spec, 15 whiz, 12 dev, 11 testes, e uma de cada para discovery, setup, PRD, backlog e design-system. Todas terminaram `ok` e nenhuma bloqueou: os problemas são de retrabalho e atrito. Versão 0.14.3 (a 0.14.2 foi o conserto dos evals, mergeado antes).
 
 | Problema | Evidência | Correção | Prova |
 |---|---|---|---|

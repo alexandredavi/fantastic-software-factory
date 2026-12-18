@@ -53,7 +53,9 @@ Anote o resultado de cada uma. O `trace` confere ACs **e** regras de negócio da
 
 Leia com a ferramenta **Read** o checklist do revisor em `${CLAUDE_PLUGIN_ROOT}/agents/reviewer.md` e siga-o à risca: o que verificar, a gravidade e o formato da saída (tabela de achados, "Conferido e ok", veredito). O código a revisar é o diff `git diff origin/<padrão>...HEAD` (sem remoto: `git diff <padrão>...HEAD`) e os arquivos que ele toca. Revise **o que está commitado**: mudanças não commitadas no working tree não fazem parte do PR.
 
-O item 8 (consistência) compara o diff com o que já existe: leia `docs/arquitetura.md` e os arquivos da mesma camada no branch padrão (`git show "origin/<padrão>:<caminho>"`, sempre entre aspas: o App Router tem pastas com parênteses e colchetes, como `git show "origin/<padrão>:src/app/(app)/layout.tsx"`, que quebram o Bash sem aspas), não só o diff.
+O item 8 (consistência) compara o diff com o que já existe, não só o diff: leia `docs/arquitetura.md` inteiro com a ferramenta **Read** (os padrões em vigor estão lá, e um Grep pega só um pedaço) e os arquivos da mesma camada no branch padrão, com `git show "origin/<padrão>:<caminho>"`.
+
+O caminho do `git show` vai sempre entre aspas: o App Router tem pastas com parênteses e colchetes, como `git show "origin/<padrão>:src/app/(app)/layout.tsx"`, que quebram o Bash sem aspas.
 
 ### PR que volta a uma etapa aprovada
 

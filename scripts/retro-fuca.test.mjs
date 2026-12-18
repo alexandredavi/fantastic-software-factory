@@ -40,6 +40,13 @@ test("review: diz como obter o link do review, o que fazer com CI pendente e cit
   assert.doesNotMatch(tools, /gh api/, "o gh api continua fora (spec-check.test.mjs: nenhuma skill aprova nem mergeia)");
 });
 
+// CI do PR #43: com a nota das aspas na mesma frase, o eval review-consistencia leu a arquitetura
+// com Grep, não com Read. A frase pede a ferramenta Read e a nota fica numa frase própria.
+test("review: o item 8 manda ler docs/arquitetura.md inteiro com a ferramenta Read", () => {
+  const md = read("skills/review/SKILL.md");
+  assert.match(md, /O item 8 \(consistência\)[^\n]*leia `docs\/arquitetura\.md` inteiro com a ferramenta \*\*Read\*\*/);
+});
+
 test("revisor: o exemplo de git show do item 8 vai entre aspas", () => {
   const md = read("agents/reviewer.md");
   assert.doesNotMatch(md, /`git show origin\/<padrão>:<caminho>`/);

@@ -473,6 +473,36 @@ test("Lida: antes do dev, o deploy não é cobrado (protótipo e spec seguem)", 
   }
 });
 
+// Retro do Fuça (2026-12-18): produto sem banco (conteúdo versionado). Toda story tinha "Modelo de dados: Não se
+// aplica", e mesmo assim o status apontou /fsf:deploy em 9 etapas (dev e spec). A pessoa seguia pela regra da skill
+// ("story que não toca o banco segue"), mas o next parecia um bloqueio.
+const SEM_BANCO = (n, status) => `---\nissue: ${n}\nslug: x\nstatus: ${status}\n---\n## Técnica\n\n### Modelo de dados\n\nNão se aplica: esta story não usa banco. O conteúdo fica em \`src/content/x.ts\`.\n\n### Regras de negócio\n`;
+
+test("Fuça: story sem banco (Modelo de dados: Não se aplica) segue para o /fsf:dev sem cobrar o deploy", () => {
+  const dir = repo({ files: DS, gh: { issues: [story(10, ["spec:approved", "ready-for-dev"])], prs: [] } });
+  writeFileSync(join(dir, "docs/specs/10-timer.md"), SEM_BANCO(10, "spec"));
+  execFileSync("git", ["commit", "-qam", "spec sem banco"], { cwd: dir });
+  const s = collect(dir);
+  assert.equal(s.artifacts.deploy.merged, false);
+  assert.equal(s.specs[0].semBanco, true);
+  assert.equal(s.next.command, "/fsf:dev 10");
+});
+
+test("Fuça: stories concluídas sem banco não cobram o deploy; a primeira com modelo de dados cobra", () => {
+  const dir = repo({ files: DS, gh: { issues: [story(10, [], "CLOSED"), story(11, ["spec:approved", "ready-for-dev"])], prs: [] } });
+  writeFileSync(join(dir, "docs/specs/10-timer.md"), SEM_BANCO(10, "done"));
+  writeFileSync(join(dir, "docs/specs/11-y.md"), SEM_BANCO(11, "spec"));
+  execFileSync("git", ["add", "-A"], { cwd: dir });
+  execFileSync("git", ["commit", "-qm", "specs sem banco"], { cwd: dir });
+  assert.equal(collect(dir).next.command, "/fsf:dev 11");
+
+  writeFileSync(join(dir, "docs/specs/11-y.md"), "---\nissue: 11\nslug: y\nstatus: spec\n---\n## Técnica\n\n### Modelo de dados\n\n| Tabela | Coluna | Tipo | Regras |\n|---|---|---|---|\n| carro (nova) | id | uuid | pk |\n");
+  execFileSync("git", ["commit", "-qam", "spec com banco"], { cwd: dir });
+  const s = collect(dir);
+  assert.equal(s.next.command, "/fsf:deploy");
+  assert.match(s.next.reason, /#11 está em ready-for-dev/);
+});
+
 test("Lida: só a migração no build (scripts/fsf/migrate.mjs) já conta como deploy instalado", () => {
   const s = collect(repo({ files: [...DS, "scripts/fsf/migrate.mjs"], gh: { issues: [story(10, ["ready-for-dev"])], prs: [] } }));
   assert.equal(s.artifacts.deploy.merged, true);

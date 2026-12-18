@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mergeGitignore, patchEslintConfig, patchEslintArch, addScripts, setup, missingParts, packageName, patchTurbopackRoot, SETUP_PATHS } from "./setup.mjs";
+import { mergeGitignore, patchEslintConfig, patchEslintArch, addScripts, setup, missingParts, packageName, patchTurbopackRoot, patchTsconfigInclude, SETUP_PATHS } from "./setup.mjs";
 import { nomeDoProduto } from "./lib.mjs";
 import { mkdtempSync, writeFileSync, mkdirSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -181,6 +181,38 @@ test("setup grava turbopack.root no next.config.ts do app", () => {
   writeFileSync(join(dir, "next.config.ts"), NEXT_CONFIG);
   setup({ cwd: dir, "skip-install": true });
   assert.match(readFileSync(join(dir, "next.config.ts"), "utf8"), /root: process\.cwd\(\)/);
+});
+
+// Retro do Fuça (2026-12-18): ~25 entradas (dev, testes, review, protótipo) com o mesmo contorno. Uma pasta solta na
+// raiz do produto (um clone do repo da fábrica, sem git add) entrava no tsc e no next build pelo include **/*.ts do
+// create-next-app, e no npm run lint, que varre a raiz. Cada etapa excluía a pasta no tsconfig e desfazia antes do gate.
+const NEXT_TSCONFIG = JSON.stringify({
+  compilerOptions: { strict: true, paths: { "@/*": ["./src/*"] } },
+  include: ["next-env.d.ts", "**/*.ts", "**/*.tsx", ".next/types/**/*.ts", ".next/dev/types/**/*.ts", "**/*.mts"],
+  exclude: ["node_modules"],
+}, null, 2) + "\n";
+
+test("tsconfig: o include deixa de pegar a raiz inteira (src, e2e e os arquivos de config); idempotente", () => {
+  const out = patchTsconfigInclude(NEXT_TSCONFIG);
+  const { include } = JSON.parse(out);
+  assert.deepEqual(include, ["next-env.d.ts", "src/**/*.ts", "src/**/*.tsx", "e2e/**/*.ts", "*.ts", "*.mts", ".next/types/**/*.ts", ".next/dev/types/**/*.ts"]);
+  assert.ok(!include.some((p) => p.startsWith("**/")), "nenhum padrão pega uma pasta qualquer da raiz");
+  assert.equal(patchTsconfigInclude(out), out);
+  const proprio = JSON.stringify({ include: ["src"] });
+  assert.equal(patchTsconfigInclude(proprio), proprio, "include já mudado à mão fica como está");
+});
+
+test("lint: o npm run lint olha só as pastas do produto, sem falhar quando e2e ainda não existe", () => {
+  const { lint } = addScripts({ scripts: { lint: "eslint" } }).scripts;
+  assert.equal(lint, 'eslint --no-error-on-unmatched-pattern src e2e scripts eslint-rules "*.{ts,mjs}"');
+  assert.equal(addScripts({ scripts: { lint: "eslint --fix src" } }).scripts.lint, "eslint --fix src", "lint mudado à mão fica");
+});
+
+test("setup grava o tsconfig com include restrito", () => {
+  const dir = halfApp();
+  writeFileSync(join(dir, "tsconfig.json"), NEXT_TSCONFIG);
+  setup({ cwd: dir, "skip-install": true });
+  assert.ok(JSON.parse(readFileSync(join(dir, "tsconfig.json"), "utf8")).include.includes("src/**/*.tsx"));
 });
 
 test("revisão F6: ao retomar, o pacote 'app' também ganha o nome do repo", () => {

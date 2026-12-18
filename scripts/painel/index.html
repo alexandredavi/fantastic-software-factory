@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Painel da fábrica</title>
+<link rel="stylesheet" href="/painel.css">
+<script src="/markdown.js" defer></script>
+<script src="/app.js" defer></script>
+</head>
+<body>
+<div class="pagina">
+  <header class="topo">
+    <div class="marca">
+      <span class="mono suave">fsf · painel</span>
+      <h1 id="produto">Carregando…</h1>
+    </div>
+    <div class="topo-acoes">
+      <span id="whiz" class="chip" hidden></span>
+      <button id="contador" class="botao botao-atencao" type="button" hidden></button>
+    </div>
+  </header>
+
+  <div id="erro" class="erro" role="alert" hidden></div>
+  <div id="aviso" class="aviso" role="status" hidden></div>
+  <section id="proximo" class="proximo" aria-label="Próximo passo" hidden></section>
+
+  <nav class="abas" aria-label="Visão">
+    <button type="button" data-visao="linha" aria-pressed="true">Linha de produção</button>
+    <button type="button" data-visao="aguardando" aria-pressed="false">Aguardando você</button>
+  </nav>
+
+  <div class="corpo">
+    <main id="conteudo" class="conteudo" aria-live="polite"></main>
+    <aside id="detalhe" class="detalhe" aria-label="Detalhe da story"></aside>
+  </div>
+
+  <dialog id="sessao" class="sessao" aria-labelledby="sessao-titulo">
+    <header class="sessao-cabeca">
+      <div>
+        <span id="sessao-comando" class="mono suave"></span>
+        <h2 id="sessao-titulo"></h2>
+      </div>
+      <span id="sessao-estado" class="tag"></span>
+      <button id="sessao-fechar" type="button" class="botao botao-secundario" aria-label="Fechar a sessão (ela continua rodando)">Fechar</button>
+    </header>
+    <div class="sessao-corpo">
+      <ol id="sessao-eventos" class="sessao-eventos" aria-live="polite"></ol>
+      <button id="sessao-descer" type="button" class="botao descer" hidden>Novas mensagens ↓</button>
+    </div>
+    <div id="sessao-pendente" class="sessao-pendente" hidden></div>
+    <form id="sessao-form" class="sessao-form">
+      <label for="sessao-texto" class="sr">Mensagem para a sessão</label>
+      <textarea id="sessao-texto" rows="3" maxlength="6000" placeholder="Responda ou peça algo à sessão (Ctrl+Enter envia)"></textarea>
+      <div class="sessao-acoes">
+        <button id="sessao-interromper" type="button" class="botao botao-secundario">Interromper</button>
+        <button type="submit" class="botao">Enviar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <footer class="rodape">
+    <span id="atualizado" class="suave"></span>
+    <button id="atualizar" type="button" class="botao botao-secundario">Atualizar</button>
+    <span class="suave">O painel não mergeia: o gate continua sendo o merge do PR, no GitHub.</span>
+  </footer>
+</div>
+</body>
+</html>

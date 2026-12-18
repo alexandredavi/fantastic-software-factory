@@ -26,7 +26,8 @@ node ${CLAUDE_PLUGIN_ROOT}/scripts/status.mjs $ARGUMENTS .
 - `artifacts.{discovery,app,prd,backlog,designSystem,deploy}` — `merged` (está no branch padrão; para o backlog, `docs/specs/`; para o deploy, `docs/deploy.md` ou `scripts/fsf/migrate.mjs`), `pendingPr` (PR de gate aberto) e `pendingBranch` (gate só local, sem GitHub)
 - `github` — `"ok"` ou o motivo de não conseguir ler issues/PRs
 - `summary` — contagem de épicos e stories por estágio
-- `stories[]` — `number`, `title`, `stage` (`backlog` → `design-review` → `design-approved` → `spec-review` → `ready-for-dev` → `in-review` → `done`), `pr` (o PR de gate ou de dev aberto)
+- `epics[]` — `number`, `title`, `state` dos épicos (label `type:epic`)
+- `stories[]` — `number`, `title`, `epic` (o número do épico, do `**Épico:** #n` no corpo da story; `null` se não tiver), `stage` (`backlog` → `design-review` → `design-approved` → `spec-review` → `ready-for-dev` → `in-review` → `done`), `pr` (o PR de gate ou de dev aberto)
 - `whiz` — `true` quando o Mr. Whiz está instalado no branch padrão
 - `automerge` — `true` quando, além disso, o merge automático do PR da story está ligado (`FSF_AUTOMERGE=dev`)
 - `whizSpec` — `true` quando o Mr. Whiz também escreve a spec depois do merge do protótipo (Mr. Whiz v9, sem `FSF_WHIZ_SPEC=manual`)

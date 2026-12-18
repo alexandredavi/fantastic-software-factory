@@ -852,3 +852,30 @@ O check "Evals das skills" ficou vermelho no `main` desde a 0.14.0: o `prototipo
 Nenhum grader nem gate mudou.
 
 **Não testado de ponta a ponta:** os evals rodam no CI deste PR. O caminho de produto antigo (`ensure.mjs componentes`) segue sem cobertura de eval: no sandbox, o mkdir pelo Bash falha.
+
+## 2026-12-18 — Retro da fábrica
+
+Foram analisadas 91 entradas do diário entre 03/12 e 16/12: 8 públicas do Lida (protótipo, dev, testes) e 83 pendentes do Fuça (repo privado, lidas com `--pasta`). Por etapa: 17 review, 16 protótipo, 15 spec, 15 whiz, 12 dev, 11 testes, e uma de cada para discovery, setup, PRD, backlog e design-system. Todas terminaram `ok` e nenhuma bloqueou: os problemas são de retrabalho e atrito. Versão 0.14.3 (a 0.14.2 foi o conserto dos evals, mergeado antes).
+
+| Problema | Evidência | Correção | Prova |
+|---|---|---|---|
+| Uma pasta solta na raiz do produto quebra o tsc, o `next build` e o `npm run lint`. No caso, um clone do repo da fábrica que não foi commitado | Cerca de 25 entradas do Fuça (dev, testes, review e protótipo das stories 8 a 16). Todas excluíam a pasta no tsconfig e desfaziam antes do gate, e rodavam `npx eslint src e2e` | O `/fsf:setup` troca os padrões `**/*` do `include` do tsconfig por `src`, `e2e` e os arquivos de config da raiz (`patchTsconfigInclude`). O `lint` do create-next-app passa a olhar só `src e2e scripts eslint-rules` e os arquivos da raiz | `setup.test.mjs`: "tsconfig: o include deixa de pegar a raiz inteira…", "lint: o npm run lint olha só as pastas do produto…", "setup grava o tsconfig com include restrito" |
+| O status manda rodar o `/fsf:deploy` num produto sem banco | 9 entradas (dev 7, 10, 11, 12, 15, 16; spec 11, 14, 15). Elas seguiam pela regra da skill, mas o next parecia bloqueio | `precisaDoDeploy` ignora story cuja spec tem "Modelo de dados: Não se aplica" (`specSemBanco`, campo `semBanco` em `specs[]`). A primeira story com modelo de dados continua cobrando o deploy | `status.test.mjs`: "Fuça: story sem banco…" e "Fuça: stories concluídas sem banco não cobram o deploy; a primeira com modelo de dados cobra" |
+| O `trace` do dev roda vazio, porque a spec ainda está em `status: spec` | 4 entradas (dev 7, 8, 15; o relato da 16). O trace responde "nada exigido" e a checagem "nenhuma linha ✖ regra" passa sem conferir nada | O passo 3 do `/fsf:dev` troca para `status: dev` antes de verificar. O passo 4 só lembra que a troca já foi feita | `retro-fuca.test.mjs`: "dev: troca a spec para status: dev antes do trace do passo 3" |
+| Review: o link do review vem vazio; o `gh pr checks` sai com código 8 quando há check pendente; o `git show` falha em caminho com `(app)` sem aspas | 10 entradas de review (7, 8, 10, 11, 12, 13, 14, 16) | O review explica o código 8 e manda esperar com `gh pr checks <PR> --watch` antes do veredito. O link na resposta é o do PR, sem procurar outro comando: a API geral do GitHub fica fora da etapa, porque com ela daria para aprovar ou mergear. Os exemplos de `git show`, no review e no revisor, vão entre aspas | `retro-fuca.test.mjs`: "review: …" e "revisor: o exemplo de git show do item 8 vai entre aspas"; `spec-check.test.mjs` e `whiz-allowlist.test.mjs` continuam barrando o `gh api` |
+
+**Deixados para depois:**
+- O `gate.mjs` devolve `opened: true` com `existed: true`, e isso confunde o Auto-fix (3 entradas).
+- No `capturas.mjs`, o `clicar` não acha `[role=option]` do Select, falta um status HTTP esperado por rota (404) e falta um passo de recarregar a página (6 entradas).
+- O status mostra a spec do branch padrão quando a story já está em dev no PR (4 entradas).
+- O `spec-check` não confere o número de colunas das tabelas de `docs/arquitetura.md` nem as funções "já existentes" (3 entradas).
+
+**Fora do escopo:**
+- A ferramenta Skill continua com o SKILL.md da versão anterior até a sessão reiniciar. É do Claude Code, e o Mr. Whiz local já contorna lendo o arquivo do cache.
+- O preview da Vercel com "Resource provisioning failed" (infraestrutura).
+- O modo de permissões da sessão recusa o `set_monitor` do Auto-fix.
+- O Windows com MAX_PATH no `npm ci`: uma entrada antiga, da 0.7.2.
+
+**Produtos já montados:** o setup só ajusta o tsconfig e o lint de apps novos. Num produto existente, a troca do `include` e do script `lint` é manual. No Fuça a pessoa pediu para não commitar mudanças de tsconfig.
+
+**Não testado de ponta a ponta:** nenhum app novo foi montado com o `include` restrito. Falta conferir num `next build` real que o `next-env.d.ts` e os tipos de `.next/` continuam cobertos, e que o `eslint` com o glob `"*.{ts,mjs}"` roda igual no Windows e no Linux.

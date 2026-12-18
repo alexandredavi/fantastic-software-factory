@@ -25,7 +25,7 @@ PR pedido: `$ARGUMENTS`
 
 1. `node ${CLAUDE_PLUGIN_ROOT}/scripts/status.mjs .` (Bash). O PR é o de `$ARGUMENTS`, ou o `pr` da story em `in-review` em `stories[]`.
    - `next.command` é `/fsf:testes <n>` para essa story → os testes de aceite ainda não existem. Diga para rodar `/fsf:testes <n>` antes e **pare**: não se revisa código sem teste de aceite.
-2. Com GitHub: `gh pr view <PR> --json number,title,url,headRefName,headRefOid,body,author` e `gh pr checks <PR>`. Guarde o `headRefName`, o `headRefOid` (o commit que você revisa) e a situação do CI.
+2. Com GitHub: `gh pr view <PR> --json number,title,url,headRefName,headRefOid,body,author` e `gh pr checks <PR>`. Guarde o `headRefName`, o `headRefOid` (o commit que você revisa) e a situação do CI. O `gh pr checks` sai com **código 8** quando algum check ainda está pendente: não é falha. Para não publicar um `bloqueia=sim` só por CI ⏳, espere com `gh pr checks <PR> --watch` (em segundo plano, se demorar) antes de escrever o veredito; num PR de spec o CI não muda o parecer, e basta anotar ⏳.
    **Sem GitHub** (`github` diferente de `"ok"`): a revisão é local. O "PR" é o branch `feat/<n>-<slug>` contra o branch padrão, e o resultado fica só em arquivo.
 3. `node ${CLAUDE_PLUGIN_ROOT}/scripts/sync.mjs . --to <headRefName>`. Com `blocking: true`, mostre o `reason` e pergunte. No Mr. Whiz (`rodandoNoWhiz: true`), não há a quem perguntar: pare com `Parei: <reason>`.
 4. Procure no corpo do PR o marcador `<!-- fsf:gate stage=<etapa> … -->`:
@@ -53,7 +53,9 @@ Anote o resultado de cada uma. O `trace` confere ACs **e** regras de negócio da
 
 Leia com a ferramenta **Read** o checklist do revisor em `${CLAUDE_PLUGIN_ROOT}/agents/reviewer.md` e siga-o à risca: o que verificar, a gravidade e o formato da saída (tabela de achados, "Conferido e ok", veredito). O código a revisar é o diff `git diff origin/<padrão>...HEAD` (sem remoto: `git diff <padrão>...HEAD`) e os arquivos que ele toca. Revise **o que está commitado**: mudanças não commitadas no working tree não fazem parte do PR.
 
-O item 8 (consistência) compara o diff com o que já existe: leia `docs/arquitetura.md` e os arquivos da mesma camada no branch padrão (`git show origin/<padrão>:<caminho>`), não só o diff.
+O item 8 (consistência) compara o diff com o que já existe, não só o diff: leia `docs/arquitetura.md` inteiro com a ferramenta **Read** (os padrões em vigor estão lá, e um Grep pega só um pedaço) e os arquivos da mesma camada no branch padrão, com `git show "origin/<padrão>:<caminho>"`.
+
+O caminho do `git show` vai sempre entre aspas: o App Router tem pastas com parênteses e colchetes, como `git show "origin/<padrão>:src/app/(app)/layout.tsx"`, que quebram o Bash sem aspas.
 
 ### PR que volta a uma etapa aprovada
 
@@ -110,6 +112,8 @@ Com GitHub, publique como **comentário de review** (o autor do PR não pode apr
 gh pr review <PR> --comment --body-file .fsf/review-<PR>.md
 ```
 
+O `gh pr review` não imprime o link, e o campo `url` de `reviews` no `gh pr view` vem vazio: o link que vai na resposta é o do PR (o review fica no fim da conversa dele). Não tente outro comando para achar o link do review: a API geral do GitHub fica fora desta etapa de propósito, porque com ela daria para aprovar ou mergear.
+
 ## 4. Fechar
 
 Antes de responder, registre o **Diário da execução** (última seção deste arquivo).
@@ -161,7 +165,7 @@ Se esta conversa escreveu a spec, diga isso e peça para rodar numa sessão nova
    Parecer por IA, numa sessão sem contexto de quem escreveu a spec. **A decisão de merge é sua.**
    ```
 
-   Com GitHub, publique: `gh pr review <PR> --comment --body-file .fsf/parecer-<PR>.md`.
+   Com GitHub, publique: `gh pr review <PR> --comment --body-file .fsf/parecer-<PR>.md`. O link do parecer na resposta é o do PR, pelo mesmo motivo (passo 3).
    No Mr. Whiz (GitHub Actions), o parecer é publicado do mesmo jeito e o job termina aí: **o Mr. Whiz nunca mergeia o PR da spec**, e você não escreve o marcador `<!-- fsf:review … -->` no parecer (ele é só do PR de código).
 7. Registre o **Diário da execução** com `--etapa review` e responda curto: o resultado do `spec-check`, os ❌ e ⚠️, as decisões que são da pessoa, a recomendação e o link do parecer. Termine com: "**A decisão é sua: mergeie o PR para aprovar a spec**, ou peça os ajustes com `/fsf:spec <n>`."
 

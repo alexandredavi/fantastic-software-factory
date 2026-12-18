@@ -90,7 +90,7 @@ Regras do código:
 
 ## 3. Verificar
 
-Rode com a ferramenta **Bash**:
+Antes, no frontmatter da spec, troque `status: spec` por `status: dev`: o `trace` só confere as regras de specs em `dev` ou `done`, e com a spec ainda em `spec` ele responde "nada exigido" e a checagem das regras passa vazia. Depois rode com a ferramenta **Bash**:
 
 ```
 npm run lint
@@ -114,7 +114,7 @@ Precisam passar. O `CI=1` faz o Playwright usar `next start` (o build acima), co
 
 ## 4. Marcar a spec e abrir o PR
 
-1. No frontmatter da spec, troque `status: spec` por `status: dev`. Se a implementação precisou divergir da Técnica, acrescente ao fim da seção uma subseção `### Notas de implementação` com o que mudou e por quê. Se uma regra mudou de nome ou de arquivo, corrija também a linha dela em "Regras de negócio" (é o que a rastreabilidade lê). Se a divergência cria ou muda um padrão de código, atualize a linha em `docs/arquitetura.md`.
+1. A spec já está em `status: dev` (passo 3). Se a implementação precisou divergir da Técnica, acrescente ao fim da seção uma subseção `### Notas de implementação` com o que mudou e por quê. Se uma regra mudou de nome ou de arquivo, corrija também a linha dela em "Regras de negócio" (é o que a rastreabilidade lê). Se a divergência cria ou muda um padrão de código, atualize a linha em `docs/arquitetura.md`.
 2. Rode:
 
 ```

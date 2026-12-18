@@ -92,12 +92,22 @@ export function readSpecFrontmatter(text) {
   return { issue: field("issue") ? Number(field("issue")) : null, slug: field("slug"), status: field("status") };
 }
 
+// A Técnica diz "Não se aplica" no Modelo de dados: a story não usa banco (conteúdo versionado, página estática).
+// Retro do Fuça (2026-12-18): o produto inteiro era sem banco e o status cobrava o /fsf:deploy a cada story.
+export function specSemBanco(text) {
+  const corpo = /^###\s+Modelo de dados\s*\r?\n([\s\S]*?)(?=^#{2,3}\s|(?![\s\S]))/m.exec(text)?.[1] ?? "";
+  return /^\s*_?N[ãa]o se aplica/i.test(corpo);
+}
+
 function listSpecs(cwd, ref) {
   let files = [];
   const read = (p) => (ref ? run("git", ["show", `${ref}:${p}`], cwd) : readFileSync(join(cwd, p), "utf8"));
   if (ref) files = (run("git", ["ls-tree", "--name-only", `${ref}:docs/specs`], cwd) ?? "").split("\n").filter((f) => f.endsWith(".md")).map((f) => `docs/specs/${f}`);
   else if (existsSync(join(cwd, "docs/specs"))) files = readdirSync(join(cwd, "docs/specs")).filter((f) => f.endsWith(".md")).map((f) => `docs/specs/${f}`);
-  return files.map((path) => ({ path, ...readSpecFrontmatter(read(path) ?? "") })).sort((a, b) => (a.issue ?? 0) - (b.issue ?? 0));
+  return files.map((path) => {
+    const text = read(path) ?? "";
+    return { path, ...readSpecFrontmatter(text), ...(specSemBanco(text) ? { semBanco: true } : {}) };
+  }).sort((a, b) => (a.issue ?? 0) - (b.issue ?? 0));
 }
 
 // O branch do PR de dev já tem teste de aceite para a story (algum AC-<n>.x em e2e/)? null = não deu para saber.
@@ -302,9 +312,11 @@ export function neonBranches(prs, closedPrs, branches, defaultName = "main") {
 
 // Alguma story já chegou ao dev (ou passou dele)? A primeira, para o reason; null = nenhuma.
 export function precisaDoDeploy(stories, specs = []) {
-  const story = stories.find((s) => STAGES_COM_CODIGO.includes(s.stage));
+  // Story cuja spec diz que não usa banco não precisa do deploy (a migração no build e o Neon são só para o banco).
+  const semBanco = new Set(specs.filter((s) => s.semBanco).map((s) => s.issue));
+  const story = stories.find((s) => STAGES_COM_CODIGO.includes(s.stage) && !semBanco.has(s.number));
   if (story) return { story: story.number, onde: `está em ${story.stage}` };
-  const spec = specs.find((s) => SPECS_COM_CODIGO.includes(s.status));
+  const spec = specs.find((s) => SPECS_COM_CODIGO.includes(s.status) && !s.semBanco);
   if (spec) return { story: spec.issue, onde: `tem a spec em status: ${spec.status}` };
   return null;
 }

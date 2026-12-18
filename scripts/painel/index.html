@@ -34,6 +34,27 @@
     <aside id="detalhe" class="detalhe" aria-label="Detalhe da story"></aside>
   </div>
 
+  <dialog id="sessao" class="sessao" aria-labelledby="sessao-titulo">
+    <header class="sessao-cabeca">
+      <div>
+        <span id="sessao-comando" class="mono suave"></span>
+        <h2 id="sessao-titulo"></h2>
+      </div>
+      <span id="sessao-estado" class="tag"></span>
+      <button id="sessao-fechar" type="button" class="botao botao-secundario" aria-label="Fechar a sessão (ela continua rodando)">Fechar</button>
+    </header>
+    <ol id="sessao-eventos" class="sessao-eventos" aria-live="polite"></ol>
+    <div id="sessao-pendente" class="sessao-pendente" hidden></div>
+    <form id="sessao-form" class="sessao-form">
+      <label for="sessao-texto" class="sr">Mensagem para a sessão</label>
+      <textarea id="sessao-texto" rows="3" maxlength="6000" placeholder="Responda ou peça algo à sessão (Ctrl+Enter envia)"></textarea>
+      <div class="sessao-acoes">
+        <button id="sessao-interromper" type="button" class="botao botao-secundario">Interromper</button>
+        <button type="submit" class="botao">Enviar</button>
+      </div>
+    </form>
+  </dialog>
+
   <footer class="rodape">
     <span id="atualizado" class="suave"></span>
     <button id="atualizar" type="button" class="botao botao-secundario">Atualizar</button>

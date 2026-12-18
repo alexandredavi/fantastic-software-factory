@@ -1,0 +1,534 @@
+// Sessões do painel (P2 do docs/painel.md, §5): a sessão do Claude Code de uma etapa com uma pessoa no loop, aberta
+// e continuada a partir do card, pelo Claude Agent SDK (o motor, D2). Uma sessão por story e etapa (small batch).
+//
+// - Só as etapas de conversa abrem sessão: as da fundação (discovery, setup, PRD, backlog, design system, deploy) e o
+//   protótipo da story. Spec, dev, testes e review são do Mr. Whiz (§5.1).
+// - "Pedir mudança" num PR aberto da story roda a etapa com --pedido, como o comentário /whiz no Actions: o texto da
+//   pessoa vai para .fsf/pedido.md, citado, e a skill segue instrucoes/pedido-no-pr.md.
+// - O comando de cada sessão sai de uma lista fixa (planoDaSessao), nunca do navegador.
+// - As permissões e as perguntas (AskUserQuestion) da sessão esperam a resposta da pessoa no painel (canUseTool).
+// - O vínculo sessão → card fica em .fsf/painel/sessoes.json, fora do git. A conversa fica nos .jsonl do Claude Code.
+import { randomUUID } from "node:crypto";
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+
+export const ARQUIVO_SESSOES = join(".fsf", "painel", "sessoes.json");
+export const LIMITE_EVENTOS = 400;
+export const LIMITE_TEXTO = 6000;
+
+// As etapas da fundação que são conversa, com o comando da skill. A chave é a do status.mjs (artifacts).
+export const FUNDACAO_COM_PESSOA = {
+  discovery: "/fsf:discovery",
+  app: "/fsf:setup",
+  prd: "/fsf:prd",
+  backlog: "/fsf:backlog",
+  designSystem: "/fsf:design-system",
+  deploy: "/fsf:deploy",
+};
+
+// O PR aberto de cada estágio e a etapa que atende um pedido de mudança nele (a mesma tabela do /fsf:whiz).
+export const PEDIDO_POR_ESTAGIO = { "design-review": "prototipo", "spec-review": "spec", "in-review": "dev" };
+
+// Estados de uma sessão. "sua-vez", "permissao" e "pergunta" entram em "Aguardando você".
+export const ESPERANDO_VOCE = new Set(["sua-vez", "permissao", "pergunta"]);
+
+/** O que dá para fazer com sessão numa story: abrir o protótipo e pedir mudança no PR aberto. */
+export function acoesDaStory(s) {
+  const acoes = [];
+  if (s.stage === "backlog" || s.stage === "design-review") {
+    acoes.push({ acao: "prototipo", rotulo: s.stage === "backlog" ? "Abrir sessão do protótipo" : "Sessão do protótipo", comando: `/fsf:prototipo ${s.numero}` });
+  }
+  const etapa = PEDIDO_POR_ESTAGIO[s.stage];
+  if (etapa && s.pr?.number) {
+    acoes.push({ acao: "pedido", rotulo: `Pedir mudança no PR #${s.pr.number}`, comando: `/fsf:${etapa} ${s.numero} --pedido`, pr: s.pr.number, precisaTexto: true });
+  }
+  return acoes;
+}
+
+/** A sessão da etapa da fundação, quando ela é conversa e ainda não entrou no branch padrão. */
+export function acaoDaFundacao(f) {
+  const comando = FUNDACAO_COM_PESSOA[f.chave];
+  if (!comando || f.estado === "ok") return null;
+  return { acao: "abrir", rotulo: `Abrir sessão do ${f.nome}`, comando };
+}
+
+const storiesDoPainel = (painel) => (painel?.epicos ?? []).flatMap((e) => e.stories ?? []);
+
+function limparTexto(texto) {
+  return String(texto ?? "").replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "").trim();
+}
+
+/**
+ * O que rodar para um alvo vindo do navegador, conferido contra o painel atual. Devolve { ok, chave, titulo, comando,
+ * alvo, pedido? } ou { ok: false, erro }. O navegador só escolhe o alvo; o comando é sempre um destes.
+ */
+export function planoDaSessao(alvo, painel, texto = "") {
+  const t = limparTexto(texto);
+  if (t.length > LIMITE_TEXTO) return { ok: false, erro: `Texto longo demais (máximo ${LIMITE_TEXTO} caracteres).` };
+  if (alvo?.tipo === "fundacao") {
+    const f = (painel?.fundacao ?? []).find((x) => x.chave === alvo.chave);
+    const a = f && acaoDaFundacao(f);
+    if (!a) return { ok: false, erro: "Esta etapa da fundação não abre sessão agora." };
+    return { ok: true, chave: `fundacao:${f.chave}`, titulo: `${f.nome} (fundação)`, comando: t ? `${a.comando} ${t.replace(/\n+/g, " ")}` : a.comando, alvo: { tipo: "fundacao", chave: f.chave } };
+  }
+  if (alvo?.tipo === "story" && Number.isInteger(alvo.story)) {
+    const s = storiesDoPainel(painel).find((x) => x.numero === alvo.story);
+    if (!s) return { ok: false, erro: `A story #${alvo.story} não está no painel.` };
+    const a = acoesDaStory(s).find((x) => x.acao === alvo.acao);
+    if (!a) return { ok: false, erro: `A story #${s.numero} não aceita "${alvo.acao}" no estágio ${s.stage}.` };
+    if (a.acao === "pedido") {
+      if (!t) return { ok: false, erro: "Escreva o que mudar." };
+      return { ok: true, chave: `story:${s.numero}:pedido:${Date.now()}`, titulo: `#${s.numero} ${s.titulo}: pedido de mudança no PR #${a.pr}`, comando: a.comando, alvo: { tipo: "story", story: s.numero, acao: "pedido" }, pedido: { pr: a.pr, texto: t } };
+    }
+    return { ok: true, chave: `story:${s.numero}:prototipo`, titulo: `#${s.numero} ${s.titulo}: protótipo`, comando: a.comando, alvo: { tipo: "story", story: s.numero, acao: "prototipo" } };
+  }
+  return { ok: false, erro: "Alvo de sessão desconhecido." };
+}
+
+/** O .fsf/pedido.md de um pedido feito pelo painel: o mesmo formato do Mr. Whiz, com o texto da pessoa citado. */
+export function pedidoEmMarkdown({ pr, texto }) {
+  const citado = limparTexto(texto).split("\n").map((l) => `> ${l}`.trimEnd()).join("\n");
+  return [`# Pedido de mudança no PR #${pr}`, "", "Pedido feito pela pessoa no painel da fábrica, nesta máquina.", "", citado, ""].join("\n");
+}
+
+// --- Fila de mensagens para o prompt em streaming do SDK ---
+
+class Fila {
+  #itens = [];
+  #esperando = null;
+  #fim = false;
+  push(item) {
+    if (this.#fim) return false;
+    if (this.#esperando) {
+      const r = this.#esperando;
+      this.#esperando = null;
+      r({ value: item, done: false });
+    } else this.#itens.push(item);
+    return true;
+  }
+  end() {
+    this.#fim = true;
+    if (this.#esperando) {
+      const r = this.#esperando;
+      this.#esperando = null;
+      r({ value: undefined, done: true });
+    }
+  }
+  [Symbol.asyncIterator]() {
+    return {
+      next: () => {
+        if (this.#itens.length) return Promise.resolve({ value: this.#itens.shift(), done: false });
+        if (this.#fim) return Promise.resolve({ value: undefined, done: true });
+        return new Promise((r) => (this.#esperando = r));
+      },
+      return: () => {
+        this.end();
+        return Promise.resolve({ value: undefined, done: true });
+      },
+    };
+  }
+}
+
+const mensagemDoUsuario = (texto) => ({ type: "user", message: { role: "user", content: texto }, parent_tool_use_id: null });
+
+// O resumo de uma chamada de ferramenta para a página: só texto curto, nunca o input inteiro.
+export function resumoDaFerramenta(nome, input = {}) {
+  const corte = (v, n = 160) => {
+    const s = String(v ?? "").replace(/\s+/g, " ").trim();
+    return s.length > n ? `${s.slice(0, n - 1)}…` : s;
+  };
+  switch (nome) {
+    case "Bash":
+    case "PowerShell":
+      return corte(input.command);
+    case "Read":
+    case "Write":
+    case "Edit":
+    case "NotebookEdit":
+      return corte(input.file_path ?? input.notebook_path);
+    case "Glob":
+    case "Grep":
+      return corte(input.pattern);
+    case "WebFetch":
+      return corte(input.url);
+    case "WebSearch":
+      return corte(input.query);
+    case "Skill":
+      return corte(input.skill ?? input.command);
+    case "Agent":
+    case "Task":
+      return corte(input.description);
+    default:
+      return corte(Object.keys(input).slice(0, 4).join(", "));
+  }
+}
+
+// Os blocos de uma mensagem (do SDK ao vivo ou do histórico) viram eventos da página.
+function eventosDaMensagem(tipo, message) {
+  const blocos = typeof message?.content === "string" ? [{ type: "text", text: message.content }] : Array.isArray(message?.content) ? message.content : [];
+  const eventos = [];
+  for (const b of blocos) {
+    if (b?.type === "text" && String(b.text ?? "").trim()) eventos.push({ tipo: tipo === "user" ? "voce" : "claude", texto: String(b.text) });
+    else if (b?.type === "tool_use" && tipo === "assistant") eventos.push({ tipo: "ferramenta", nome: String(b.name ?? ""), resumo: resumoDaFerramenta(b.name, b.input) });
+  }
+  return eventos;
+}
+
+// --- Uma sessão viva (um query() do SDK) ---
+
+class SessaoViva {
+  constructor({ id, sdk, opcoes, aoEvento, aoFim, aoId }) {
+    this.id = id;
+    this.estado = "iniciando";
+    this.pendente = null;
+    this.eventos = [];
+    this.seq = 0;
+    this.fila = new Fila();
+    this.aoEvento = aoEvento;
+    this.erroStderr = [];
+    this.idDoSdk = null;
+    this.q = sdk.query({
+      prompt: this.fila,
+      options: {
+        ...opcoes,
+        canUseTool: (ferramenta, input, extra) => this.#pedir(ferramenta, input, extra),
+        stderr: (d) => {
+          this.erroStderr.push(String(d));
+          if (this.erroStderr.length > 20) this.erroStderr.shift();
+        },
+      },
+    });
+    this.consumo = (async () => {
+      try {
+        for await (const m of this.q) {
+          if (m?.session_id && m.session_id !== this.id && m.session_id !== this.idDoSdk) {
+            this.idDoSdk = m.session_id;
+            aoId?.(this.id, m.session_id);
+          }
+          this.#tratar(m);
+        }
+        if (this.estado !== "erro") this.#mudar("encerrada");
+      } catch (e) {
+        const detalhe = this.erroStderr.join("").trim().split("\n").slice(-3).join(" ");
+        this.#emitir({ tipo: "erro", texto: `${String(e?.message ?? e).slice(0, 600)}${detalhe ? ` (${detalhe.slice(0, 400)})` : ""}` });
+        this.#mudar("erro");
+      } finally {
+        if (this.pendente) this.pendente.resolver({ behavior: "deny", message: "A sessão terminou." });
+        this.pendente = null;
+        aoFim?.(this);
+      }
+    })();
+  }
+
+  #emitir(e) {
+    const ev = { seq: ++this.seq, em: new Date().toISOString(), ...e };
+    this.eventos.push(ev);
+    if (this.eventos.length > LIMITE_EVENTOS) this.eventos.shift();
+    this.aoEvento?.(this, ev);
+  }
+
+  #mudar(estado) {
+    if (this.estado === estado) return;
+    this.estado = estado;
+    this.#emitir({ tipo: "estado", estado, pendente: this.publicoPendente() });
+  }
+
+  #tratar(m) {
+    if (m?.type === "system" && m.subtype === "init") return this.#mudar("trabalhando");
+    if (m?.type === "assistant" && !m.parent_tool_use_id) {
+      for (const e of eventosDaMensagem("assistant", m.message)) this.#emitir(e);
+      if (m.error) this.#emitir({ tipo: "erro", texto: `Erro do modelo: ${m.error}` });
+      return;
+    }
+    if (m?.type === "result") {
+      const ok = m.subtype === "success" && !m.is_error;
+      this.#emitir({ tipo: "fim", ok, custo: typeof m.total_cost_usd === "number" ? m.total_cost_usd : null, erros: ok ? [] : (m.errors ?? []).slice(0, 3).map(String) });
+      if (!this.pendente) this.#mudar("sua-vez");
+    }
+  }
+
+  publicoPendente() {
+    const p = this.pendente;
+    if (!p) return null;
+    return { id: p.id, tipo: p.tipo, ferramenta: p.ferramenta, resumo: p.resumo, motivo: p.motivo, podeSempre: p.podeSempre, perguntas: p.perguntas };
+  }
+
+  #pedir(ferramenta, input, { signal, suggestions, decisionReason } = {}) {
+    return new Promise((resolver) => {
+      const pergunta = ferramenta === "AskUserQuestion";
+      const perguntas = pergunta
+        ? (input?.questions ?? []).map((q) => ({
+            pergunta: String(q.question ?? ""),
+            titulo: String(q.header ?? ""),
+            multipla: Boolean(q.multiSelect),
+            opcoes: (q.options ?? []).map((o) => ({ rotulo: String(o.label ?? ""), descricao: String(o.description ?? "") })),
+          }))
+        : undefined;
+      this.pendente = {
+        id: randomUUID(),
+        tipo: pergunta ? "pergunta" : "permissao",
+        ferramenta,
+        resumo: pergunta ? "" : resumoDaFerramenta(ferramenta, input),
+        motivo: decisionReason ? String(decisionReason).slice(0, 300) : null,
+        podeSempre: Array.isArray(suggestions) && suggestions.length > 0,
+        perguntas,
+        input,
+        suggestions,
+        resolver: (r) => {
+          this.pendente = null;
+          resolver(r);
+        },
+      };
+      const meu = this.pendente.id;
+      signal?.addEventListener?.("abort", () => {
+        if (this.pendente?.id !== meu) return;
+        this.pendente.resolver({ behavior: "deny", message: "Cancelado." });
+        this.#mudar("trabalhando");
+      });
+      this.#mudar(pergunta ? "pergunta" : "permissao");
+      // O estado pode já ser "pergunta" por um pedido anterior; o evento leva o pedido novo de todo jeito.
+      this.#emitir({ tipo: pergunta ? "pergunta" : "permissao", pendente: this.publicoPendente() });
+    });
+  }
+
+  responder(pedidoId, decisao = {}) {
+    const p = this.pendente;
+    if (!p || p.id !== pedidoId) return { ok: false, erro: "Esse pedido já foi respondido ou não existe mais." };
+    if (p.tipo === "pergunta") {
+      const respostas = {};
+      for (const q of p.perguntas) {
+        const r = limparTexto(decisao.respostas?.[q.pergunta]);
+        if (r.length > 2000) return { ok: false, erro: "Resposta longa demais." };
+        respostas[q.pergunta] = r || "[Sem preferência]";
+      }
+      this.#emitir({ tipo: "voce", texto: Object.entries(respostas).map(([q, r]) => `${q} → ${r}`).join("\n") });
+      p.resolver({ behavior: "allow", updatedInput: { ...p.input, answers: respostas } });
+    } else if (decisao.permitir === true) {
+      this.#emitir({ tipo: "decisao", texto: `Permitido: ${p.ferramenta}${decisao.sempre && p.podeSempre ? " (sempre, nesta sessão)" : ""}` });
+      p.resolver({ behavior: "allow", updatedInput: p.input, ...(decisao.sempre && p.podeSempre ? { updatedPermissions: p.suggestions } : {}) });
+    } else {
+      const motivo = limparTexto(decisao.motivo).slice(0, 500);
+      this.#emitir({ tipo: "decisao", texto: `Negado: ${p.ferramenta}${motivo ? `: ${motivo}` : ""}` });
+      p.resolver({ behavior: "deny", message: motivo ? `A pessoa negou pelo painel: ${motivo}` : "A pessoa negou pelo painel." });
+    }
+    this.#mudar("trabalhando");
+    return { ok: true };
+  }
+
+  enviar(texto) {
+    const t = limparTexto(texto);
+    if (!t) return { ok: false, erro: "Mensagem vazia." };
+    if (t.length > LIMITE_TEXTO) return { ok: false, erro: `Mensagem longa demais (máximo ${LIMITE_TEXTO} caracteres).` };
+    if (!this.fila.push(mensagemDoUsuario(t))) return { ok: false, erro: "A sessão já terminou." };
+    this.#emitir({ tipo: "voce", texto: t });
+    if (!this.pendente) this.#mudar("trabalhando");
+    return { ok: true };
+  }
+
+  async interromper() {
+    if (this.pendente) this.pendente.resolver({ behavior: "deny", message: "A pessoa interrompeu pelo painel.", interrupt: true });
+    try {
+      await this.q.interrupt?.();
+    } catch {
+      // Sem turno em andamento: nada a interromper.
+    }
+    this.#emitir({ tipo: "decisao", texto: "Interrompida pela pessoa." });
+    this.#mudar("sua-vez");
+  }
+
+  encerrar() {
+    this.fila.end();
+    try {
+      this.q.close?.();
+    } catch {
+      // Já encerrada.
+    }
+  }
+}
+
+// --- O gerenciador: todas as sessões do produto ---
+
+export class Sessoes {
+  /**
+   * cwd: o produto. carregarSdk: () => Promise<módulo do SDK> (o painel-motor.mjs, ou um falso nos testes).
+   * pluginRoot: a raiz do plugin, carregada na sessão para os /fsf:* rodarem na mesma versão do painel.
+   */
+  constructor({ cwd, carregarSdk, pluginRoot = null, opcoesExtras = {} }) {
+    this.cwd = cwd;
+    this.carregarSdk = carregarSdk;
+    this.pluginRoot = pluginRoot;
+    this.opcoesExtras = opcoesExtras;
+    this.arquivo = join(cwd, ARQUIVO_SESSOES);
+    this.vivas = new Map();
+    this.ouvintes = new Map();
+    this.ouvintesGerais = new Set();
+  }
+
+  vinculos() {
+    try {
+      const v = JSON.parse(readFileSync(this.arquivo, "utf8"));
+      return v && typeof v.sessoes === "object" ? v.sessoes : {};
+    } catch {
+      return {};
+    }
+  }
+
+  #gravar(sessoes) {
+    mkdirSync(dirname(this.arquivo), { recursive: true });
+    const tmp = `${this.arquivo}.${process.pid}.tmp`;
+    writeFileSync(tmp, `${JSON.stringify({ versao: 1, sessoes }, null, 2)}\n`);
+    renameSync(tmp, this.arquivo);
+  }
+
+  #atualizar(id, mudanca) {
+    const v = this.vinculos();
+    if (!v[id]) return;
+    v[id] = { ...v[id], ...mudanca, atualizada: new Date().toISOString() };
+    this.#gravar(v);
+  }
+
+  /** As sessões do produto, as mais recentes primeiro, com o estado ao vivo quando há. */
+  lista() {
+    return Object.entries(this.vinculos())
+      .map(([id, s]) => {
+        const viva = this.vivas.get(id);
+        return {
+          id,
+          chave: s.chave,
+          titulo: s.titulo,
+          comando: s.comando,
+          alvo: s.alvo,
+          criada: s.criada,
+          atualizada: s.atualizada,
+          viva: Boolean(viva),
+          estado: viva ? viva.estado : s.ultimoEstado === "erro" ? "erro" : "pausada",
+          pendente: viva ? viva.publicoPendente() : null,
+        };
+      })
+      .sort((a, b) => String(b.atualizada ?? "").localeCompare(String(a.atualizada ?? "")));
+  }
+
+  /** Abre a sessão do plano, ou devolve a que já existe para a mesma story e etapa (small batch). */
+  async abrir(plano) {
+    const existente = Object.entries(this.vinculos()).find(([, s]) => s.chave === plano.chave);
+    if (existente) return { ok: true, id: existente[0], nova: false };
+    if (plano.pedido) {
+      mkdirSync(join(this.cwd, ".fsf"), { recursive: true });
+      writeFileSync(join(this.cwd, ".fsf", "pedido.md"), pedidoEmMarkdown(plano.pedido));
+    }
+    const sdk = await this.carregarSdk();
+    const id = randomUUID();
+    const agora = new Date().toISOString();
+    const v = this.vinculos();
+    v[id] = { chave: plano.chave, titulo: plano.titulo, comando: plano.comando, alvo: plano.alvo, criada: agora, atualizada: agora, ultimoEstado: "iniciando" };
+    this.#gravar(v);
+    const viva = this.#iniciar(sdk, id, { sessionId: id, title: plano.titulo }, plano.titulo);
+    viva.enviar(plano.comando);
+    return { ok: true, id, nova: true };
+  }
+
+  #opcoes(titulo) {
+    const append = [
+      `Esta sessão foi aberta pelo painel da fábrica (/fsf:painel) para: ${titulo}.`,
+      "A pessoa acompanha e responde pelo painel, no navegador: as perguntas (AskUserQuestion) e os pedidos de permissão aparecem lá.",
+      "Siga a skill da etapa como numa sessão normal do Claude Code. O merge do PR continua sendo da pessoa, no GitHub.",
+    ].join("\n");
+    return {
+      cwd: this.cwd,
+      permissionMode: "default",
+      settingSources: ["user", "project", "local"],
+      systemPrompt: { type: "preset", preset: "claude_code", append, snapshot: true },
+      ...(this.pluginRoot ? { plugins: [{ type: "local", path: this.pluginRoot }] } : {}),
+      ...this.opcoesExtras,
+    };
+  }
+
+  #iniciar(sdk, id, extra, titulo) {
+    const viva = new SessaoViva({
+      id,
+      sdk,
+      opcoes: { ...this.#opcoes(titulo), ...extra },
+      aoEvento: (s, ev) => {
+        if (ev.tipo === "estado") this.#atualizar(s.id, { ultimoEstado: ev.estado });
+        for (const fn of this.ouvintes.get(s.id) ?? []) fn(ev);
+        for (const fn of this.ouvintesGerais) fn(s.id, ev);
+      },
+      aoFim: (s) => {
+        if (this.vivas.get(s.id) === s) this.vivas.delete(s.id);
+      },
+      // Retomar uma sessão pode continuar com outro id no Claude Code: o próximo resume usa o mais novo.
+      aoId: (antigo, novo) => this.#atualizar(antigo, { idDoSdk: novo }),
+    });
+    this.vivas.set(id, viva);
+    return viva;
+  }
+
+  /** Manda uma mensagem. Sessão parada (o painel reiniciou, ou ela terminou) é retomada com resume. */
+  async enviar(id, texto) {
+    const s = this.vinculos()[id];
+    if (!s) return { ok: false, erro: "Sessão desconhecida." };
+    let viva = this.vivas.get(id);
+    if (!viva || viva.estado === "encerrada" || viva.estado === "erro") {
+      if (viva) viva.encerrar();
+      const sdk = await this.carregarSdk();
+      viva = this.#iniciar(sdk, id, { resume: s.idDoSdk ?? id }, s.titulo);
+    }
+    const r = viva.enviar(texto);
+    if (r.ok) this.#atualizar(id, {});
+    return r;
+  }
+
+  responder(id, pedidoId, decisao) {
+    const viva = this.vivas.get(id);
+    if (!viva) return { ok: false, erro: "A sessão não está rodando." };
+    return viva.responder(pedidoId, decisao);
+  }
+
+  async interromper(id) {
+    const viva = this.vivas.get(id);
+    if (!viva) return { ok: false, erro: "A sessão não está rodando." };
+    await viva.interromper();
+    return { ok: true };
+  }
+
+  encerrar(id) {
+    const viva = this.vivas.get(id);
+    if (viva) viva.encerrar();
+    return { ok: true };
+  }
+
+  /** Os eventos para a página: os da sessão viva, ou o histórico do .jsonl do Claude Code quando ela está parada. */
+  async eventos(id) {
+    const viva = this.vivas.get(id);
+    if (viva) return viva.eventos;
+    const s = this.vinculos()[id];
+    if (!s) return [];
+    try {
+      const sdk = await this.carregarSdk();
+      const msgs = (await sdk.getSessionMessages?.(s.idDoSdk ?? id, { dir: this.cwd })) ?? [];
+      let seq = 0;
+      return msgs
+        .filter((m) => !m.parent_tool_use_id && (m.type === "user" || m.type === "assistant"))
+        .flatMap((m) => eventosDaMensagem(m.type, m.message))
+        .slice(-LIMITE_EVENTOS)
+        .map((e) => ({ seq: ++seq, historico: true, ...e }));
+    } catch (e) {
+      return [{ seq: 1, tipo: "erro", texto: `Não consegui ler o histórico: ${String(e?.message ?? e).slice(0, 300)}` }];
+    }
+  }
+
+  assinar(id, fn) {
+    if (!this.ouvintes.has(id)) this.ouvintes.set(id, new Set());
+    this.ouvintes.get(id).add(fn);
+    return () => this.ouvintes.get(id)?.delete(fn);
+  }
+
+  assinarTudo(fn) {
+    this.ouvintesGerais.add(fn);
+    return () => this.ouvintesGerais.delete(fn);
+  }
+
+  fecharTudo() {
+    for (const v of this.vivas.values()) v.encerrar();
+  }
+}

@@ -1,5 +1,6 @@
-// Interface do painel da fábrica (P1: só leitura). Sem build e sem dependências.
-// Todo texto vindo do GitHub (títulos de issues, motivos, avisos) entra por textContent, nunca como HTML.
+// Interface do painel da fábrica. Sem build e sem dependências. P1: a linha de produção, só leitura. P2: as sessões
+// do Claude Code das etapas com uma pessoa (abrir, continuar, permissões, perguntas, pedir mudança).
+// Todo texto vindo do GitHub ou de uma sessão (títulos, motivos, mensagens) entra por textContent, nunca como HTML.
 "use strict";
 
 const ESTADOS = {
@@ -18,7 +19,27 @@ const EVENTOS = {
 const EXECUCAO = { rodando: "Rodando", sucesso: "Concluída", falha: "Falhou", cancelada: "Cancelada", outro: "—" };
 const INTERVALO_MS = 30_000;
 
-const estado = { visao: location.hash === "#aguardando" ? "aguardando" : "linha", sel: null, painel: null };
+const ESTADO_SESSAO = {
+  iniciando: "Iniciando",
+  trabalhando: "Trabalhando",
+  "sua-vez": "Sua vez",
+  permissao: "Pede permissão",
+  pergunta: "Fez uma pergunta",
+  pausada: "Pausada",
+  encerrada: "Encerrada",
+  erro: "Erro",
+};
+const ESPERANDO_VOCE = new Set(["sua-vez", "permissao", "pergunta"]);
+
+const estado = {
+  visao: location.hash === "#aguardando" ? "aguardando" : "linha",
+  sel: null, // número da story, ou "f:<chave>" para uma etapa da fundação
+  painel: null,
+  sessoes: null, // { disponivel, motor, token, sessoes }
+  aberta: null, // id da sessão no diálogo
+  ultimoSeq: 0,
+  fonte: null,
+};
 const $ = (id) => document.getElementById(id);
 
 function el(tag, attrs = {}, ...filhos) {
@@ -63,12 +84,10 @@ function celula(c, { compacta = false } = {}) {
 
 function chipFundacao(f) {
   const e = ESTADOS[f.estado] ?? ESTADOS.fazer;
+  const sel = estado.sel === `f:${f.chave}`;
   const filhos = [el("span", { class: "glifo", "aria-hidden": "true" }, e.glifo), el("span", {}, f.nome), f.nota ? el("span", { class: "nota" }, f.nota) : null];
   const titulo = `${f.nome}: ${e.longo}${f.nota ? ` (${f.nota})` : ""}`;
-  const href = f.url && linkSeguro(f.url);
-  return href
-    ? el("a", { class: `celula compacta e-${f.estado}`, href, target: "_blank", rel: "noopener noreferrer", title: `${titulo}: abrir no GitHub` }, filhos)
-    : el("span", { class: `celula compacta e-${f.estado}`, title: titulo }, filhos);
+  return el("button", { type: "button", class: `celula compacta e-${f.estado}${sel ? " selecionada" : ""}`, title: titulo, "aria-pressed": String(sel), onclick: () => selecionar(`f:${f.chave}`) }, filhos);
 }
 
 function comando(cmd) {
@@ -96,6 +115,7 @@ const todasAsStories = (p) => p.epicos.flatMap((e) => e.stories.map((s) => ({ ..
 function escolherPadrao(p) {
   const stories = todasAsStories(p);
   if (stories.some((s) => s.numero === estado.sel)) return estado.sel;
+  if (typeof estado.sel === "string" && p.fundacao.some((f) => `f:${f.chave}` === estado.sel)) return estado.sel;
   const primeiraAguardando = p.aguardando.find((a) => a.story != null)?.story;
   return primeiraAguardando ?? stories.find((s) => s.stage !== "done")?.numero ?? stories[0]?.numero ?? null;
 }
@@ -124,7 +144,7 @@ function desenharTopo(p) {
   chip.textContent = partes.join(" · ");
   chip.hidden = false;
 
-  const n = p.aguardando.length;
+  const n = p.aguardando.length + sessoesEsperando().length;
   const contador = $("contador");
   contador.hidden = n === 0;
   contador.textContent = `${n} aguardando você`;
@@ -238,13 +258,23 @@ function desenharExecucoes(p) {
 // --- Aguardando você ---
 
 function desenharAguardando(p) {
-  if (!p.aguardando.length) return [el("p", { class: "vazio" }, "Nada esperando por você agora.")];
+  const sessoes = sessoesEsperando();
+  if (!p.aguardando.length && !sessoes.length) return [el("p", { class: "vazio" }, "Nada esperando por você agora.")];
   const classeTipo = { "Próximo passo": "tag-atencao", Gate: "tag-atencao", Comando: "tag-atencao", Bloqueado: "tag-bloq", Aviso: "tag-aviso" };
   return [
-    el("p", { class: "suave" }, "Só o que depende de você, na ordem da fábrica."),
+    el("p", { class: "suave" }, "Só o que depende de você: primeiro as sessões paradas esperando você, depois a ordem da fábrica."),
     el(
       "ul",
       { class: "aguardando" },
+      sessoes.map((x) =>
+        el(
+          "li",
+          { class: "cartao" },
+          el("span", { class: "tag tag-atencao" }, "Sessão"),
+          el("div", { class: "cartao-texto" }, el("strong", {}, x.titulo), el("span", {}, textoDeEspera(x))),
+          el("div", { class: "cartao-acoes" }, el("button", { type: "button", class: "botao", onclick: () => abrirDialogo(x.id) }, "Abrir sessão")),
+        ),
+      ),
       p.aguardando.map((a) =>
         el(
           "li",
@@ -266,8 +296,9 @@ function desenharAguardando(p) {
 // --- Detalhe ---
 
 function desenharDetalhe(p) {
+  if (typeof estado.sel === "string") return desenharDetalheDaFundacao(p, estado.sel.slice(2));
   const s = todasAsStories(p).find((x) => x.numero === estado.sel);
-  if (!s) return [el("p", { class: "suave" }, "Escolha uma story na linha de produção.")];
+  if (!s) return [el("p", { class: "suave" }, p.epicos.length ? "Escolha uma story na linha de produção." : "Escolha uma etapa da fundação.")];
   const e = s.epicoInfo;
   const blocos = [
     el(
@@ -296,6 +327,7 @@ function desenharDetalhe(p) {
       ),
     );
   }
+  blocos.push(blocoDeSessoes({ acoes: s.sessoes ?? [], alvoBase: { tipo: "story", story: s.numero }, ligadas: sessoesDoAlvo((a) => a?.tipo === "story" && a.story === s.numero) }));
   blocos.push(
     el(
       "section",
@@ -322,6 +354,335 @@ function desenharDetalhe(p) {
   return blocos;
 }
 
+
+function desenharDetalheDaFundacao(p, chave) {
+  const f = p.fundacao.find((x) => x.chave === chave);
+  if (!f) return [el("p", { class: "suave" }, "Etapa desconhecida.")];
+  const e = ESTADOS[f.estado] ?? ESTADOS.fazer;
+  return [
+    el("div", { class: "detalhe-cabeca" }, el("span", { class: "mono suave" }, "Fundação do produto"), el("h2", {}, f.nome)),
+    el(
+      "div",
+      { class: "nesta-story" },
+      el("span", { class: "rotulo rotulo-atencao-escuro" }, "Estado"),
+      el("span", {}, `${e.longo}${f.nota ? ` (${f.nota})` : ""}`),
+      f.estado === "ok" ? null : el("span", { class: "pequeno" }, "Comando da etapa:"),
+      f.estado === "ok" ? null : comando(f.comando),
+      link(f.url, "Abrir PR"),
+    ),
+    blocoDeSessoes({ acoes: f.sessao ? [f.sessao] : [], alvoBase: { tipo: "fundacao", chave: f.chave }, ligadas: sessoesDoAlvo((a) => a?.tipo === "fundacao" && a.chave === f.chave), textoLivre: f.chave === "discovery" ? "A ideia do produto em uma ou duas frases (opcional)" : null }),
+  ];
+}
+
+// --- Sessões (P2) ---
+
+const sessoesEsperando = () => (estado.sessoes?.sessoes ?? []).filter((x) => ESPERANDO_VOCE.has(x.estado));
+const sessoesDoAlvo = (filtro) => (estado.sessoes?.sessoes ?? []).filter((x) => filtro(x.alvo));
+
+function textoDeEspera(x) {
+  if (x.estado === "permissao") return `Pede permissão para ${x.pendente?.ferramenta ?? "uma ferramenta"}${x.pendente?.resumo ? `: ${x.pendente.resumo}` : ""}.`;
+  if (x.estado === "pergunta") return "A skill fez uma pergunta e espera a sua resposta.";
+  return "Terminou o turno: é a sua vez de responder ou seguir.";
+}
+
+function tagDaSessao(x) {
+  const classe = ESPERANDO_VOCE.has(x.estado) ? "tag-atencao" : x.estado === "erro" ? "tag-bloq" : x.estado === "trabalhando" || x.estado === "iniciando" ? "tag-whiz" : "";
+  return el("span", { class: `tag ${classe}` }, ESTADO_SESSAO[x.estado] ?? x.estado);
+}
+
+function blocoDeSessoes({ acoes, alvoBase, ligadas, textoLivre = null }) {
+  const filhos = [el("h3", { id: "t-sessoes" }, "Sessões ", el("span", { class: "suave" }, "(Claude Code nesta máquina)"))];
+  const s = estado.sessoes;
+  if (!s) filhos.push(el("p", { class: "suave pequeno" }, "Lendo as sessões…"));
+  else if (!s.disponivel) filhos.push(el("p", { class: "suave pequeno" }, "Este painel não abre sessões."));
+  else if (!s.motor?.instalado) {
+    filhos.push(el("p", { class: "pequeno" }, "Para abrir sessões pelo painel, instale uma vez o motor (o Claude Agent SDK, fora do plugin). Numa sessão do Claude Code neste produto:"), comando("/fsf:painel motor"));
+  }
+  if (ligadas.length) {
+    filhos.push(
+      el(
+        "ul",
+        { class: "sessoes" },
+        ligadas.map((x) => el("li", {}, tagDaSessao(x), el("span", { class: "sessao-nome" }, x.titulo), el("span", { class: "suave pequeno" }, dataHora(x.atualizada)), el("button", { type: "button", class: "botao botao-secundario", onclick: () => abrirDialogo(x.id) }, x.viva ? "Abrir" : "Continuar"))),
+      ),
+    );
+  }
+  const podeAbrir = s?.disponivel && s.motor?.instalado;
+  for (const a of acoes) {
+    const ja = a.acao !== "pedido" && ligadas.find((x) => x.alvo?.acao === a.acao || x.alvo?.tipo === "fundacao");
+    if (ja) continue; // uma sessão por story e etapa: a que já existe aparece na lista acima
+    if (a.precisaTexto || textoLivre) {
+      const id = `t-${alvoBase.tipo}-${alvoBase.story ?? alvoBase.chave}-${a.acao}`;
+      const campo = el("textarea", { id, rows: 3, maxlength: 6000, placeholder: a.precisaTexto ? "O que mudar, nas suas palavras" : textoLivre });
+      const botao = el("button", { type: "submit", class: "botao", disabled: !podeAbrir }, a.rotulo);
+      const form = el("form", { class: "sessao-novo" }, el("label", { for: id, class: "pequeno" }, a.precisaTexto ? `${a.rotulo} (${a.comando})` : `${a.rotulo} (${a.comando})`), campo, botao);
+      form.addEventListener("submit", (ev) => {
+        ev.preventDefault();
+        if (a.precisaTexto && !campo.value.trim()) return campo.focus();
+        abrirSessao({ ...alvoBase, acao: a.acao }, campo.value, botao);
+      });
+      filhos.push(form);
+    } else {
+      const botao = el("button", { type: "button", class: "botao", disabled: !podeAbrir, title: a.comando }, a.rotulo);
+      botao.addEventListener("click", () => abrirSessao({ ...alvoBase, acao: a.acao }, "", botao));
+      filhos.push(el("div", { class: "sessao-novo" }, botao, el("code", { class: "pequeno" }, a.comando)));
+    }
+  }
+  if (!acoes.length && !ligadas.length) filhos.push(el("p", { class: "suave pequeno" }, "Nesta etapa não há sessão: ou ela já foi aprovada, ou é do Mr. Whiz (spec, dev, testes e review)."));
+  return el("section", { class: "bloco-sessoes", "aria-labelledby": "t-sessoes" }, filhos);
+}
+
+async function postar(url, corpo) {
+  const r = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-FSF-Token": estado.sessoes?.token ?? "" },
+    body: JSON.stringify(corpo ?? {}),
+  });
+  const dados = await r.json().catch(() => ({ ok: false, erro: `HTTP ${r.status}` }));
+  if (!dados.ok) throw new Error(dados.erro ?? `HTTP ${r.status}`);
+  return dados;
+}
+
+function mostrarErro(msg) {
+  const erro = $("erro");
+  erro.textContent = msg;
+  erro.hidden = false;
+}
+
+async function abrirSessao(alvo, texto, botao) {
+  if (botao) botao.disabled = true;
+  try {
+    const r = await postar("/api/sessoes", { alvo, texto });
+    await carregarSessoes();
+    abrirDialogo(r.id);
+  } catch (e) {
+    mostrarErro(`Não consegui abrir a sessão: ${e.message}`);
+  } finally {
+    if (botao) botao.disabled = false;
+  }
+}
+
+async function carregarSessoes() {
+  try {
+    const r = await fetch("/api/sessoes", { headers: { Accept: "application/json" } });
+    const dados = await r.json();
+    if (!dados.ok) return;
+    estado.sessoes = dados;
+    if (dados.disponivel && !estado.fonte) ouvirEventos();
+    desenhar();
+    if (estado.aberta) desenharCabecaDoDialogo();
+  } catch {
+    // O painel segue sem as sessões; a próxima rodada tenta de novo.
+  }
+}
+
+function ouvirEventos() {
+  const fonte = new EventSource("/api/eventos");
+  estado.fonte = fonte;
+  fonte.addEventListener("sessao", (m) => {
+    let dado;
+    try {
+      dado = JSON.parse(m.data);
+    } catch {
+      return;
+    }
+    const { id, ev } = dado;
+    const x = (estado.sessoes?.sessoes ?? []).find((y) => y.id === id);
+    if (ev.tipo === "estado") {
+      if (x) {
+        x.estado = ev.estado;
+        x.pendente = ev.pendente;
+        x.viva = ev.estado !== "encerrada" && ev.estado !== "erro";
+      } else carregarSessoes();
+      desenhar();
+    }
+    if (ev.tipo === "permissao" || ev.tipo === "pergunta") {
+      if (x) x.pendente = ev.pendente;
+    }
+    if (id === estado.aberta) {
+      if (ev.seq > estado.ultimoSeq) {
+        estado.ultimoSeq = ev.seq;
+        adicionarEvento(ev);
+      }
+      desenharCabecaDoDialogo();
+    }
+  });
+}
+
+// --- Diálogo da sessão ---
+
+function sessaoAberta() {
+  return (estado.sessoes?.sessoes ?? []).find((x) => x.id === estado.aberta) ?? null;
+}
+
+function linhaDeEvento(ev) {
+  switch (ev.tipo) {
+    case "voce":
+      return el("li", { class: "ev ev-voce" }, el("span", { class: "ev-quem" }, "Você"), el("div", { class: "ev-texto" }, ev.texto));
+    case "claude":
+      return el("li", { class: "ev ev-claude" }, el("span", { class: "ev-quem" }, "Claude"), el("div", { class: "ev-texto" }, ev.texto));
+    case "ferramenta":
+      return el("li", { class: "ev ev-ferramenta" }, el("span", { class: "mono" }, ev.nome), ev.resumo ? el("span", { class: "mono suave" }, ev.resumo) : null);
+    case "permissao":
+      return el("li", { class: "ev ev-nota" }, `Pediu permissão: ${ev.pendente?.ferramenta ?? ""}${ev.pendente?.resumo ? ` · ${ev.pendente.resumo}` : ""}`);
+    case "pergunta":
+      return el("li", { class: "ev ev-nota" }, "Fez uma pergunta.");
+    case "decisao":
+      return el("li", { class: "ev ev-nota" }, ev.texto);
+    case "fim":
+      return el("li", { class: "ev ev-nota" }, ev.ok ? `Turno terminado${typeof ev.custo === "number" ? ` · US$ ${ev.custo.toFixed(2)}` : ""}.` : `Turno terminou com erro${ev.erros?.length ? `: ${ev.erros.join("; ")}` : ""}.`);
+    case "erro":
+      return el("li", { class: "ev ev-erro", role: "alert" }, ev.texto);
+    default:
+      return null;
+  }
+}
+
+function adicionarEvento(ev) {
+  const linha = linhaDeEvento(ev);
+  if (!linha) return;
+  const lista = $("sessao-eventos");
+  const noFim = lista.scrollTop + lista.clientHeight >= lista.scrollHeight - 40;
+  lista.append(linha);
+  if (noFim) lista.scrollTop = lista.scrollHeight;
+}
+
+function desenharPendente(x) {
+  const caixa = $("sessao-pendente");
+  const p = x?.pendente;
+  caixa.replaceChildren();
+  caixa.hidden = !p;
+  if (!p) return;
+  const responder = async (decisao, botoes) => {
+    for (const b of botoes) b.disabled = true;
+    try {
+      await postar(`/api/sessoes/${x.id}/respostas`, { pedido: p.id, decisao });
+    } catch (e) {
+      mostrarErro(`Não consegui responder: ${e.message}`);
+      for (const b of botoes) b.disabled = false;
+    }
+  };
+  if (p.tipo === "permissao") {
+    const motivo = el("input", { type: "text", maxlength: 500, placeholder: "Por que negar (opcional, vai para o Claude)", "aria-label": "Motivo para negar" });
+    const permitir = el("button", { type: "button", class: "botao" }, "Permitir");
+    const sempre = p.podeSempre ? el("button", { type: "button", class: "botao botao-secundario" }, "Permitir sempre nesta sessão") : null;
+    const negar = el("button", { type: "button", class: "botao botao-secundario" }, "Negar");
+    const botoes = [permitir, sempre, negar].filter(Boolean);
+    permitir.addEventListener("click", () => responder({ permitir: true }, botoes));
+    sempre?.addEventListener("click", () => responder({ permitir: true, sempre: true }, botoes));
+    negar.addEventListener("click", () => responder({ permitir: false, motivo: motivo.value }, botoes));
+    caixa.append(
+      el("strong", {}, `Permissão: ${p.ferramenta}`),
+      p.resumo ? el("code", { class: "pendente-resumo" }, p.resumo) : null,
+      p.motivo ? el("span", { class: "pequeno suave" }, p.motivo) : null,
+      el("div", { class: "sessao-acoes" }, ...botoes, motivo),
+    );
+    return;
+  }
+  const form = el("form", { class: "perguntas" });
+  const campos = [];
+  (p.perguntas ?? []).forEach((q, i) => {
+    const nome = `q${i}`;
+    const outra = el("input", { type: "text", maxlength: 2000, placeholder: "Outra resposta", "aria-label": `Outra resposta: ${q.pergunta}` });
+    const opcoes = q.opcoes.map((o) =>
+      el("label", { class: "opcao" }, el("input", { type: q.multipla ? "checkbox" : "radio", name: nome, value: o.rotulo }), el("span", {}, el("strong", {}, o.rotulo), o.descricao ? el("span", { class: "pequeno suave" }, o.descricao) : null)),
+    );
+    campos.push({ q, nome, outra });
+    form.append(el("fieldset", {}, el("legend", {}, q.titulo ? `${q.titulo}: ${q.pergunta}` : q.pergunta), ...opcoes, outra));
+  });
+  const enviar = el("button", { type: "submit", class: "botao" }, "Enviar respostas");
+  form.append(el("div", { class: "sessao-acoes" }, enviar));
+  form.addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const respostas = {};
+    for (const { q, nome, outra } of campos) {
+      const marcadas = [...form.querySelectorAll(`input[name="${nome}"]:checked`)].map((i) => i.value);
+      if (outra.value.trim()) marcadas.push(outra.value.trim());
+      respostas[q.pergunta] = marcadas.join(", ");
+    }
+    responder({ respostas }, [enviar]);
+  });
+  caixa.append(el("strong", {}, "A skill pergunta"), form);
+}
+
+function desenharCabecaDoDialogo() {
+  const x = sessaoAberta();
+  if (!x) return;
+  $("sessao-titulo").textContent = x.titulo;
+  $("sessao-comando").textContent = x.comando;
+  const tag = $("sessao-estado");
+  tag.className = tagDaSessao(x).className;
+  tag.textContent = ESTADO_SESSAO[x.estado] ?? x.estado;
+  $("sessao-interromper").hidden = !(x.estado === "trabalhando" || x.estado === "permissao" || x.estado === "pergunta");
+  desenharPendente(x);
+}
+
+async function abrirDialogo(id) {
+  estado.aberta = id;
+  estado.ultimoSeq = 0;
+  $("sessao-eventos").replaceChildren();
+  const d = $("sessao");
+  if (!d.open) d.showModal();
+  desenharCabecaDoDialogo();
+  try {
+    const r = await fetch(`/api/sessoes/${id}`, { headers: { Accept: "application/json" } });
+    const dados = await r.json();
+    if (!dados.ok || estado.aberta !== id) return;
+    const x = (estado.sessoes?.sessoes ?? []).find((y) => y.id === id);
+    if (x) Object.assign(x, dados.sessao);
+    else estado.sessoes?.sessoes.push(dados.sessao);
+    for (const ev of dados.eventos) {
+      if (ev.historico || ev.seq > estado.ultimoSeq) {
+        if (!ev.historico) estado.ultimoSeq = ev.seq;
+        adicionarEvento(ev);
+      }
+    }
+    if (dados.eventos.some((ev) => ev.historico)) adicionarEvento({ tipo: "decisao", texto: "Histórico da sessão. Escreva abaixo para continuar de onde parou." });
+    desenharCabecaDoDialogo();
+    const lista = $("sessao-eventos");
+    lista.scrollTop = lista.scrollHeight;
+  } catch (e) {
+    adicionarEvento({ tipo: "erro", texto: `Não consegui ler a sessão: ${e.message}` });
+  }
+  $("sessao-texto").focus();
+}
+
+function ligarDialogo() {
+  const d = $("sessao");
+  $("sessao-fechar").addEventListener("click", () => d.close());
+  d.addEventListener("close", () => {
+    estado.aberta = null;
+  });
+  $("sessao-interromper").addEventListener("click", async () => {
+    if (!estado.aberta) return;
+    try {
+      await postar(`/api/sessoes/${estado.aberta}/interromper`);
+    } catch (e) {
+      mostrarErro(`Não consegui interromper: ${e.message}`);
+    }
+  });
+  const texto = $("sessao-texto");
+  const form = $("sessao-form");
+  form.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const t = texto.value.trim();
+    if (!t || !estado.aberta) return;
+    const botao = form.querySelector('button[type="submit"]');
+    botao.disabled = true;
+    try {
+      await postar(`/api/sessoes/${estado.aberta}/mensagens`, { texto: t });
+      texto.value = "";
+    } catch (e) {
+      adicionarEvento({ tipo: "erro", texto: `Não consegui enviar: ${e.message}` });
+    } finally {
+      botao.disabled = false;
+    }
+  });
+  texto.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey)) form.requestSubmit();
+  });
+}
+
 // --- Ciclo ---
 
 function desenhar() {
@@ -330,7 +691,10 @@ function desenhar() {
   estado.sel = escolherPadrao(p);
   desenharTopo(p);
   $("conteudo").replaceChildren(...(estado.visao === "aguardando" ? desenharAguardando(p) : desenharLinha(p)));
-  $("detalhe").replaceChildren(...desenharDetalhe(p));
+  // Não redesenha o detalhe enquanto a pessoa escreve nele (o pedido de mudança): a atualização vem na próxima rodada.
+  const foco = document.activeElement;
+  const escrevendo = foco && $("detalhe").contains(foco) && (foco.tagName === "TEXTAREA" || foco.tagName === "INPUT") && foco.value;
+  if (!escrevendo) $("detalhe").replaceChildren(...desenharDetalhe(p));
   $("atualizado").textContent = `Atualizado às ${hora(p.atualizado)}`;
 }
 
@@ -364,8 +728,13 @@ document.addEventListener("DOMContentLoaded", () => {
   $("contador").addEventListener("click", () => trocarVisao("aguardando"));
   $("atualizar").addEventListener("click", () => carregar(true));
   $("detalhe").setAttribute("tabindex", "-1");
+  ligarDialogo();
   carregar();
+  carregarSessoes();
   setInterval(() => {
-    if (document.visibilityState === "visible") carregar();
+    if (document.visibilityState === "visible") {
+      carregar();
+      carregarSessoes();
+    }
   }, INTERVALO_MS);
 });

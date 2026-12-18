@@ -291,7 +291,7 @@ test("CLI json: o modelo do painel de um produto com a fixture do gh", () => {
     encoding: "utf8",
   });
   const p = JSON.parse(out);
-  assert.equal(p.versao, 1);
+  assert.equal(p.versao, 2);
   assert.equal(p.produto.github, "ok");
   assert.deepEqual(p.epicos.map((e) => [e.cap, e.stories.map((s) => s.numero)]), [["C1", [2]]]);
   assert.equal(p.proximo.command, "/fsf:discovery");

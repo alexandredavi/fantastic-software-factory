@@ -131,3 +131,40 @@ a.celula:hover { filter: brightness(0.94); }
 @media (max-width: 640px) {
   .pagina { padding: 16px; }
 }
+
+/* --- Sessões (P2) --- */
+[hidden] { display: none !important; }
+.tag-whiz { background: var(--whiz-fundo); color: var(--whiz); }
+button.celula { font: inherit; cursor: pointer; }
+.celula.selecionada { outline: 2px solid var(--tinta); outline-offset: 1px; }
+.bloco-sessoes { display: flex; flex-direction: column; gap: 10px; }
+.sessoes { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.sessoes li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 8px 10px; border: 1px solid var(--borda); border-radius: 6px; background: var(--superficie); }
+.sessao-nome { flex: 1 1 140px; }
+.sessao-novo { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.sessao-novo textarea, .sessao-form textarea { width: 100%; font: inherit; padding: 8px 10px; border: 1px solid var(--borda); border-radius: 6px; resize: vertical; background: var(--superficie); color: var(--tinta); }
+
+.sessao { width: min(820px, calc(100vw - 32px)); max-height: calc(100vh - 48px); padding: 0; border: 1px solid var(--borda); border-radius: 10px; background: var(--fundo); color: var(--tinta); display: none; }
+.sessao[open] { display: flex; flex-direction: column; }
+.sessao::backdrop { background: rgba(28, 28, 26, 0.45); }
+.sessao-cabeca { display: flex; align-items: center; gap: 12px; padding: 14px 18px; border-bottom: 1px solid var(--borda); background: var(--superficie); }
+.sessao-cabeca > div { flex: 1 1 auto; min-width: 0; }
+.sessao-cabeca h2 { margin: 2px 0 0; font-size: 16px; }
+.sessao-eventos { list-style: none; margin: 0; padding: 14px 18px; overflow-y: auto; flex: 1 1 auto; min-height: 200px; display: flex; flex-direction: column; gap: 10px; }
+.ev { display: flex; flex-direction: column; gap: 2px; }
+.ev-quem { font-size: 12px; font-weight: 600; color: var(--suave); }
+.ev-texto { white-space: pre-wrap; overflow-wrap: anywhere; padding: 8px 12px; border-radius: 8px; background: var(--superficie); border: 1px solid var(--borda); }
+.ev-voce .ev-texto { background: var(--whiz-fundo); border-color: #c7d6fb; }
+.ev-ferramenta { flex-direction: row; flex-wrap: wrap; gap: 8px; color: var(--tinta-2); padding-left: 12px; border-left: 2px solid var(--borda); }
+.ev-nota { font-size: 12px; color: var(--suave); font-style: italic; }
+.ev-erro { padding: 8px 12px; border-radius: 8px; background: #1c1c1a; color: #fff; }
+.sessao-pendente { display: flex; flex-direction: column; gap: 8px; padding: 12px 18px; background: var(--atencao-fundo); border-top: 1px solid #f6c9a8; }
+.pendente-resumo { padding: 4px 8px; border-radius: 4px; background: var(--superficie); overflow-wrap: anywhere; }
+.perguntas { display: flex; flex-direction: column; gap: 10px; }
+.perguntas fieldset { margin: 0; padding: 8px 10px; border: 1px solid var(--borda); border-radius: 6px; background: var(--superficie); display: flex; flex-direction: column; gap: 6px; }
+.perguntas legend { font-weight: 600; padding: 0 4px; }
+.opcao { display: flex; gap: 8px; align-items: flex-start; }
+.opcao > span { display: flex; flex-direction: column; }
+.perguntas input[type="text"], .sessao-pendente input[type="text"] { font: inherit; padding: 6px 8px; border: 1px solid var(--borda); border-radius: 6px; min-width: 200px; }
+.sessao-form { display: flex; flex-direction: column; gap: 8px; padding: 12px 18px 16px; border-top: 1px solid var(--borda); background: var(--superficie); }
+.sessao-acoes { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }

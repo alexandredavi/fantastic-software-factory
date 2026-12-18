@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-// Painel da fábrica (P1 de docs/painel.md): uma página local, só de leitura, sobre o estado que o status.mjs já
-// calcula. Responde "onde está cada coisa" (a linha de produção: fundação, épicos, stories e etapas) e "o que precisa
-// de mim" (aguardando você). Não muda nada no repo nem no GitHub: o gate continua sendo o merge do PR.
+// Painel da fábrica (docs/painel.md): uma página local sobre o estado que o status.mjs já calcula. Responde "onde
+// está cada coisa" (a linha de produção: fundação, épicos, stories e etapas) e "o que precisa de mim" (aguardando
+// você). P1: só leitura. P2: as sessões do Claude Code das etapas com uma pessoa, abertas e continuadas pelo card
+// (painel-sessoes.mjs, pelo Agent SDK do painel-motor.mjs). O gate continua sendo o merge do PR, no GitHub.
 //
 // node painel.mjs [servir] [diretorio] [--porta N] [--abrir]
 //   Sobe o servidor só em 127.0.0.1 (porta 4317, ou a próxima livre) e grava .fsf/painel/servidor.json. Com um
@@ -9,15 +10,19 @@
 // node painel.mjs endereco [diretorio]  → espera o servidor responder (até 20 s) e imprime { ok, url }
 // node painel.mjs parar [diretorio]     → encerra o servidor do produto
 // node painel.mjs json [diretorio]      → o modelo do painel uma vez, sem servidor
+// node painel.mjs motor [instalar]      → o estado do motor das sessões; instalar baixa o Agent SDK (fora do plugin)
 //
 // Testes: FSF_GH_FIXTURE (o do status.mjs) e FSF_RUNS_FIXTURE=<arquivo.json> (a saída do gh run list).
 
 import { execFile, spawn } from "node:child_process";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "./lib.mjs";
+import { carregarSdk, estadoDoMotor, instalarMotor } from "./painel-motor.mjs";
+import { Sessoes, acaoDaFundacao, acoesDaStory, planoDaSessao } from "./painel-sessoes.mjs";
 
 const AQUI = dirname(fileURLToPath(import.meta.url));
 const STATUS = join(AQUI, "status.mjs");
@@ -210,6 +215,7 @@ export function montarPainel(status, execucoes = { disponivel: false, lista: [] 
     local: ctx.local?.story === s.number ? { etapa: ctx.local.etapa, inicio: ctx.local.inicio ?? null } : null,
     execucoes: runs.filter((r) => r.story === s.number).slice(0, 5),
   }));
+  for (const s of stories) s.sessoes = acoesDaStory(s);
 
   const conhecidos = new Set((status.epics ?? []).map((e) => e.number));
   const grupo = (lista) => ({ total: lista.length, concluidas: lista.filter((s) => s.stage === "done").length });
@@ -220,7 +226,7 @@ export function montarPainel(status, execucoes = { disponivel: false, lista: [] 
   const soltas = stories.filter((s) => s.epico == null || !conhecidos.has(s.epico));
   if (soltas.length) epicos.push({ numero: null, cap: null, titulo: "Sem épico", aberto: true, stories: soltas, ...grupo(soltas) });
 
-  const fundacao = fundacaoDoProduto(status);
+  const fundacao = fundacaoDoProduto(status).map((f) => ({ ...f, sessao: acaoDaFundacao(f) }));
   const prox = ctx.proximo;
   const aguardando = [];
   if (prox && prox.action !== "wait") {
@@ -244,7 +250,7 @@ export function montarPainel(status, execucoes = { disponivel: false, lista: [] 
   for (const a of status.avisos ?? []) aguardando.push({ tipo: "Aviso", onde: "Fábrica", texto: a, comando: null, url: null, story: null });
 
   return {
-    versao: 1,
+    versao: 2,
     atualizado: agora.toISOString(),
     produto: { nome: status.nome ?? null, pasta: basename(status.cwd ?? ""), branch: status.defaultBranch ?? null, github: status.github ?? null },
     whiz: {
@@ -315,10 +321,14 @@ function responder(res, codigo, corpo, tipo = "application/json; charset=utf-8")
 
 /**
  * O servidor do painel. carregar() devolve o modelo (montarPainel); o resultado fica em cache por validadeMs, e
- * ?atualizar força uma coleta nova. Só aceita GET/HEAD com Host (e Origin, quando vem) do próprio 127.0.0.1:porta:
- * outro site aberto no navegador não lê o painel, nem por DNS rebinding.
+ * ?atualizar força uma coleta nova. Só aceita Host (e Origin, quando vem) do próprio 127.0.0.1:porta: outro site
+ * aberto no navegador não lê o painel, nem por DNS rebinding.
+ *
+ * Com sessoes (P2), aceita também POST nas rotas de sessão. Um POST só passa com Origin exatamente do painel, o
+ * cabeçalho X-FSF-Token (um segredo aleatório por servidor, que só a própria página consegue ler em /api/sessoes) e
+ * corpo JSON de até 64 KB: um site de fora não abre sessão nem roda comando, nem por formulário, nem por fetch.
  */
-export function criarServidor({ carregar, pasta = PASTA_ESTATICA, validadeMs = VALIDADE_MS } = {}) {
+export function criarServidor({ carregar, pasta = PASTA_ESTATICA, validadeMs = VALIDADE_MS, sessoes = null, motor = () => estadoDoMotor(), token = randomBytes(24).toString("hex") } = {}) {
   let cache = null;
   let quando = 0;
   let emCurso = null;
@@ -341,20 +351,114 @@ export function criarServidor({ carregar, pasta = PASTA_ESTATICA, validadeMs = V
     return emCurso;
   };
 
+  const fluxos = new Set();
+  const pararDeOuvir = sessoes?.assinarTudo((id, ev) => {
+    const linha = `event: sessao\ndata: ${JSON.stringify({ id, ev })}\n\n`;
+    for (const res of fluxos) res.write(linha);
+  });
+
+  const tokenOk = (recebido) => {
+    const a = Buffer.from(String(recebido ?? ""));
+    const b = Buffer.from(token);
+    return a.length === b.length && timingSafeEqual(a, b);
+  };
+
+  const lerJson = (req) =>
+    new Promise((ok, falha) => {
+      let tamanho = 0;
+      const partes = [];
+      req.on("data", (d) => {
+        tamanho += d.length;
+        if (tamanho > 64 * 1024) {
+          falha(Object.assign(new Error("Corpo grande demais"), { codigo: 413 }));
+          req.destroy();
+        } else partes.push(d);
+      });
+      req.on("end", () => {
+        try {
+          ok(partes.length ? JSON.parse(Buffer.concat(partes).toString("utf8")) : {});
+        } catch {
+          falha(Object.assign(new Error("JSON inválido"), { codigo: 400 }));
+        }
+      });
+      req.on("error", falha);
+    });
+
+  async function postDeSessao(req, res, caminho) {
+    const corpo = await lerJson(req);
+    if (caminho === "/api/sessoes") {
+      const r = await obter(false);
+      if (!r.ok) return responder(res, 502, r);
+      const plano = planoDaSessao(corpo.alvo, r.painel, corpo.texto);
+      if (!plano.ok) return responder(res, 400, plano);
+      try {
+        return responder(res, 200, await sessoes.abrir(plano));
+      } catch (e) {
+        return responder(res, 409, { ok: false, erro: String(e?.message ?? e).slice(0, 1000) });
+      }
+    }
+    const m = /^\/api\/sessoes\/([0-9a-f-]{36})\/(mensagens|respostas|interromper|encerrar)$/.exec(caminho);
+    if (!m) return responder(res, 404, { ok: false, erro: "Não encontrado" });
+    const [, id, acao] = m;
+    try {
+      const r =
+        acao === "mensagens" ? await sessoes.enviar(id, corpo.texto)
+        : acao === "respostas" ? sessoes.responder(id, String(corpo.pedido ?? ""), corpo.decisao ?? {})
+        : acao === "interromper" ? await sessoes.interromper(id)
+        : sessoes.encerrar(id);
+      return responder(res, r.ok ? 200 : 409, r);
+    } catch (e) {
+      return responder(res, 409, { ok: false, erro: String(e?.message ?? e).slice(0, 1000) });
+    }
+  }
+
   const server = createServer(async (req, res) => {
     const porta = server.address()?.port;
     const hosts = new Set([`127.0.0.1:${porta}`, `localhost:${porta}`]);
     if (!hosts.has(String(req.headers.host ?? "").toLowerCase())) return responder(res, 403, { ok: false, erro: "Host não permitido" });
     const origem = req.headers.origin;
-    if (origem && !(origem.startsWith("http://") && hosts.has(origem.slice(7).toLowerCase()))) return responder(res, 403, { ok: false, erro: "Origem não permitida" });
+    const origemDoPainel = typeof origem === "string" && origem.startsWith("http://") && hosts.has(origem.slice(7).toLowerCase());
+    if (origem && !origemDoPainel) return responder(res, 403, { ok: false, erro: "Origem não permitida" });
     if (req.headers["sec-fetch-site"] === "cross-site") return responder(res, 403, { ok: false, erro: "Pedido de outro site" });
-    if (req.method !== "GET" && req.method !== "HEAD") return responder(res, 405, { ok: false, erro: "Só leitura" });
-
     const url = new URL(req.url ?? "/", "http://painel.local");
+
+    if (req.method === "POST" && sessoes && url.pathname.startsWith("/api/sessoes")) {
+      if (!origemDoPainel) return responder(res, 403, { ok: false, erro: "Origem obrigatória" });
+      if (!tokenOk(req.headers["x-fsf-token"])) return responder(res, 403, { ok: false, erro: "Token inválido" });
+      if (!String(req.headers["content-type"] ?? "").startsWith("application/json")) return responder(res, 415, { ok: false, erro: "Só JSON" });
+      try {
+        return await postDeSessao(req, res, url.pathname);
+      } catch (e) {
+        return responder(res, e.codigo ?? 500, { ok: false, erro: String(e?.message ?? e).slice(0, 500) });
+      }
+    }
+    if (req.method !== "GET" && req.method !== "HEAD") return responder(res, 405, { ok: false, erro: "Método não permitido" });
+
     if (url.pathname === "/api/saude") return responder(res, 200, { ok: true });
     if (url.pathname === "/api/painel") {
       const r = await obter(url.searchParams.has("atualizar"));
       return responder(res, r.ok ? 200 : 502, r);
+    }
+    if (url.pathname === "/api/sessoes") {
+      if (!sessoes) return responder(res, 200, { ok: true, disponivel: false, sessoes: [] });
+      return responder(res, 200, { ok: true, disponivel: true, motor: motor(), token, sessoes: sessoes.lista() });
+    }
+    const unica = /^\/api\/sessoes\/([0-9a-f-]{36})$/.exec(url.pathname);
+    if (unica && sessoes) {
+      const sessao = sessoes.lista().find((x) => x.id === unica[1]);
+      if (!sessao) return responder(res, 404, { ok: false, erro: "Sessão desconhecida" });
+      return responder(res, 200, { ok: true, sessao, eventos: await sessoes.eventos(unica[1]) });
+    }
+    if (url.pathname === "/api/eventos" && sessoes) {
+      res.writeHead(200, { ...CABECALHOS, "Content-Type": "text/event-stream; charset=utf-8", Connection: "keep-alive" });
+      res.write(": painel\n\n");
+      fluxos.add(res);
+      const batida = setInterval(() => res.write(": batida\n\n"), 25_000);
+      req.on("close", () => {
+        clearInterval(batida);
+        fluxos.delete(res);
+      });
+      return undefined;
     }
     const estatico = ESTATICOS[url.pathname];
     if (!estatico) return responder(res, 404, { ok: false, erro: "Não encontrado" });
@@ -363,6 +467,11 @@ export function criarServidor({ carregar, pasta = PASTA_ESTATICA, validadeMs = V
     } catch {
       return responder(res, 500, { ok: false, erro: `Falta ${estatico[0]} no plugin` });
     }
+  });
+  server.on("close", () => {
+    pararDeOuvir?.();
+    for (const res of fluxos) res.end();
+    fluxos.clear();
   });
   return server;
 }
@@ -440,7 +549,9 @@ async function servir(cwd, { porta = PORTA_PADRAO, abrir = false } = {}) {
     if (abrir) abrirNavegador(existente.url);
     return saida({ ok: true, url: existente.url, pid: existente.pid, jaRodando: true });
   }
-  const server = criarServidor({ carregar: () => carregarPainel(cwd) });
+  // As sessões (P2) existem sempre; o motor (o Agent SDK) só é carregado quando a pessoa abre a primeira.
+  const sessoes = new Sessoes({ cwd: resolve(cwd), carregarSdk: () => carregarSdk(), pluginRoot: dirname(AQUI) });
+  const server = criarServidor({ carregar: () => carregarPainel(cwd), sessoes });
   const p = await escutar(server, porta);
   const url = `http://127.0.0.1:${p}/`;
   const arquivo = caminhoServidor(cwd);
@@ -449,7 +560,10 @@ async function servir(cwd, { porta = PORTA_PADRAO, abrir = false } = {}) {
   const limpar = () => {
     if (lerServidor(cwd)?.pid === process.pid) rmSync(arquivo, { force: true });
   };
-  process.on("exit", limpar);
+  process.on("exit", () => {
+    sessoes.fecharTudo();
+    limpar();
+  });
   for (const sinal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(sinal, () => process.exit(0));
   saida({ ok: true, url, pid: process.pid, jaRodando: false });
   if (abrir) abrirNavegador(url);
@@ -478,16 +592,23 @@ async function parar(cwd) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const args = parseArgs(process.argv.slice(2));
-  const COMANDOS = ["servir", "json", "endereco", "parar"];
+  const COMANDOS = ["servir", "json", "endereco", "parar", "motor"];
   const [primeiro, segundo] = args._;
   const comando = COMANDOS.includes(primeiro) ? primeiro : "servir";
-  const cwd = resolve((COMANDOS.includes(primeiro) ? segundo : primeiro) ?? ".");
+  const cwd = resolve((comando === "motor" ? "." : COMANDOS.includes(primeiro) ? segundo : primeiro) ?? ".");
   const porta = args.porta === undefined ? PORTA_PADRAO : Number(args.porta);
   const executarComando = {
     servir: () => servir(cwd, { porta, abrir: Boolean(args.abrir) }),
     json: async () => saida(await carregarPainel(cwd)),
     endereco: () => endereco(cwd),
     parar: () => parar(cwd),
+    // motor não tem diretório: o segundo argumento é a ação ("instalar"); sem ele, só o estado.
+    motor: async () => {
+      if (segundo === undefined) return saida({ ok: true, ...estadoDoMotor() });
+      if (segundo !== "instalar") return saida({ ok: false, error: `Use: painel.mjs motor [instalar] (recebi ${segundo})` }, 1);
+      const r = instalarMotor();
+      return saida(r, r.ok ? 0 : 1);
+    },
   }[comando];
   if (!Number.isInteger(porta) || porta < 0 || porta > 65535) saida({ ok: false, error: `--porta inválida: ${args.porta}` }, 1);
   else executarComando().catch((e) => saida({ ok: false, error: String(e?.message ?? e) }, 1));

@@ -1,6 +1,6 @@
 name: fsf-whiz
 
-# Mr. Whiz da fábrica (v12). Roda no GitHub Actions, cada etapa numa sessão nova do Claude Code
+# Mr. Whiz da fábrica (v13). Roda no GitHub Actions, cada etapa numa sessão nova do Claude Code
 # (o review não viu o trabalho ser feito). Duas etapas, e os pedidos de mudança por comentário:
 #
 # etapa=dev — quando uma story fica pronta para dev (spec aprovada):
@@ -48,6 +48,11 @@ name: fsf-whiz
 # negou e a última mensagem do modelo (o motivo de uma parada). O dev que termina sem o PR feat/N-* e a spec que
 # termina sem o PR docs/spec-N-* deixam o job vermelho, com esse motivo na anotação de erro.
 #
+# Nome de cada execução (v13): "Story #N · dev|spec[ · review| · achados R]" quando a story é conhecida no disparo
+# (Run workflow, label, rodada de achados) e "PR #N · comentário" num comentário de PR (o filtro do job decide depois
+# se é um pedido /whiz). O painel da fábrica (/fsf:painel) liga cada execução à story por esse nome. O nome usa só
+# números e as entradas de escolha fixa: nunca o título da issue nem o texto do comentário.
+#
 # Variáveis (Settings → Secrets and variables → Actions → Variables):
 # - FSF_AUTOMERGE=dev: o Mr. Whiz mergeia o PR da story quando o review deste job, para o commit atual, não
 #   aponta bloqueio e o CI desse commit está verde. A label fsf:segurar no PR impede o merge. Vale só para o
@@ -75,6 +80,9 @@ name: fsf-whiz
 #   pedido, com um rodando e outro esperando, cancela o que esperava (ele fica sem o 👀; comente de novo).
 # - No pull_request_review_comment (comentário numa linha do diff), o GitHub roda este arquivo como está no PR. O
 #   token do Mr. Whiz não tem a permissão Workflows: ele não muda este arquivo no branch do PR.
+
+run-name: >-
+  ${{ github.event_name == 'workflow_dispatch' && format('Story #{0} · {1}{2}', inputs.story, inputs.etapa, inputs.somente_review && ' · review' || (inputs.achados && format(' · achados {0}', inputs.rodada) || '')) || github.event_name == 'issues' && format('Story #{0} · dev', github.event.issue.number) || format('PR #{0} · comentário', github.event.issue.number || github.event.pull_request.number) }}
 
 on:
   workflow_dispatch:

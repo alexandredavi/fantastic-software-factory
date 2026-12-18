@@ -194,3 +194,18 @@ button.celula { font: inherit; cursor: pointer; }
 .perguntas input[type="text"], .sessao-pendente input[type="text"] { font: inherit; padding: 6px 8px; border: 1px solid var(--borda); border-radius: 6px; min-width: 200px; }
 .sessao-form { display: flex; flex-direction: column; gap: 8px; padding: 12px 18px 16px; border-top: 1px solid var(--borda); background: var(--superficie); }
 .sessao-acoes { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+.ferr-agente > summary .ferr-nome { color: var(--whiz); }
+.ferr-passos { white-space: nowrap; }
+ol.sub { list-style: none; margin: 8px 0 0; padding: 0 0 0 4px; display: flex; flex-direction: column; gap: 6px; }
+ol.sub .ev-claude .ev-texto { padding: 6px 10px; font-size: 13px; }
+ol.sub .ev-quem { font-size: 11px; }
+.execucao-resumo { flex: 1 1 100%; display: flex; flex-direction: column; gap: 6px; padding-top: 4px; }
+.anotacao { padding: 8px 10px; border-radius: 6px; border: 1px solid var(--borda); background: var(--superficie); }
+.anotacao.a-failure { border-color: var(--atencao); background: var(--atencao-fundo); }
+.anotacao-texto { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; margin-top: 2px; max-height: 240px; overflow: auto; }
+.passos { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+.passo { display: flex; gap: 8px; }
+.passo-marca { width: 1em; text-align: center; font-weight: 700; }
+.p-falha { color: var(--atencao-escuro); font-weight: 600; }
+.p-rodando .passo-marca { color: var(--whiz); }
+.p-sucesso .passo-marca { color: var(--suave); }

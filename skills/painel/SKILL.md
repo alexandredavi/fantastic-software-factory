@@ -1,13 +1,13 @@
 ---
 name: painel
-description: Abre o painel da fábrica no navegador, um servidor local com a linha de produção (épicos → stories × etapas), o que está aguardando a pessoa, as execuções do Mr. Whiz e as sessões do Claude Code das etapas com uma pessoa (abrir, continuar, pedir mudança no PR, responder permissões e perguntas). Use quando a pessoa pedir "abre o painel", "painel da fábrica", "quero ver o roadmap", "mostra a linha de produção" ou "o que está esperando por mim" num repo de produto. Para fechar, "fecha o painel"; para instalar o motor das sessões, "/fsf:painel motor".
+description: Abre o painel da fábrica no navegador, um servidor local com a linha de produção (épicos → stories × etapas), o que está aguardando a pessoa, as execuções do Mr. Whiz e as sessões do Claude Code das etapas com uma pessoa (abrir, continuar, pedir mudança no PR, responder permissões e perguntas) e o Mr. Whiz rodando nesta máquina, com cada subagente legível. Use quando a pessoa pedir "abre o painel", "painel da fábrica", "quero ver o roadmap", "mostra a linha de produção" ou "o que está esperando por mim" num repo de produto. Para fechar, "fecha o painel"; para instalar o motor das sessões, "/fsf:painel motor".
 argument-hint: "[parar | motor]"
 allowed-tools: Bash(node ${CLAUDE_PLUGIN_ROOT}/scripts/painel.mjs *) PowerShell(node ${CLAUDE_PLUGIN_ROOT}/scripts/painel.mjs *)
 ---
 
 # /fsf:painel
 
-Sobe o painel da fábrica para o produto do diretório atual e devolve o endereço. O painel mostra o mesmo estado do `/fsf:status` (o `status.mjs` é a fonte da verdade), as execuções recentes do Mr. Whiz no Actions e o modo local, e os comandos para copiar. Com o motor instalado, ele também abre e continua as **sessões** das etapas com uma pessoa no loop (a fundação e o protótipo) e o "Pedir mudança" num PR aberto, e a pessoa responde às permissões e perguntas da sessão na própria página. O painel não mergeia nem muda labels: o gate continua sendo o merge do PR.
+Sobe o painel da fábrica para o produto do diretório atual e devolve o endereço. O painel mostra o mesmo estado do `/fsf:status` (o `status.mjs` é a fonte da verdade), as execuções recentes do Mr. Whiz no Actions e o modo local, e os comandos para copiar. Com o motor instalado, ele também abre e continua as **sessões** das etapas com uma pessoa no loop (a fundação e o protótipo) e o "Pedir mudança" num PR aberto, e a pessoa responde às permissões e perguntas da sessão na própria página. Nas etapas de agente, "Rodar o Mr. Whiz nesta máquina" abre o `/fsf:whiz local <n>` como sessão, com cada subagente aninhado na chamada que o abriu, e cada execução do Actions tem um "Resumo" com os jobs, os passos e as anotações de erro. O painel não mergeia nem muda labels: o gate continua sendo o merge do PR.
 
 > **Nunca edite os arquivos do plugin** (tudo em `${CLAUDE_PLUGIN_ROOT}`: scripts, templates e skills). Se um script da fábrica falhar, mostre o erro e pare: quem corrige o plugin é quem o mantém, não a etapa.
 
@@ -73,6 +73,7 @@ As sessões rodam pelo Claude Agent SDK, que fica **fora do plugin**, no cache d
 
 - O servidor escuta só em `127.0.0.1`, numa porta a partir de 4317, e recusa pedidos de outra origem. Não proponha expor o painel na rede nem mudar a porta para outra máquina acessar.
 - Sem GitHub (`gh` sem login ou repo sem remoto), o painel abre do mesmo jeito, com o aviso no topo: só as execuções do Actions e as stories ficam de fora.
-- As sessões do painel rodam só os comandos de uma lista fixa (o comando da etapa da fundação, `/fsf:prototipo <n>` e `/fsf:<etapa> <n> --pedido`), conferidos contra o estado atual do produto; a página só escolhe a story ou a etapa. Spec, dev, testes e review continuam do Mr. Whiz: para eles, o painel mostra o comando para copiar (por exemplo `/fsf:whiz local <n>`, o "Rodar aqui").
+- As sessões do painel rodam só os comandos de uma lista fixa (o comando da etapa da fundação, `/fsf:prototipo <n>` e `/fsf:<etapa> <n> --pedido`), conferidos contra o estado atual do produto; a página só escolhe a story ou a etapa. Spec, dev, testes e review continuam do Mr. Whiz: no Actions, ou nesta máquina com "Rodar o Mr. Whiz nesta máquina" (o `/fsf:whiz local <n>`, também para copiar). O painel não dispara o modo local sozinho.
+- As execuções do Actions se ligam à story pelo nome que o `fsf-whiz.yml` v13 dá a cada uma. Num produto ainda na v12, só as disparadas pela label `ready-for-dev` aparecem na story; o `/fsf:whiz` avisa que o workflow está velho e atualiza com o sim da pessoa.
 - Cada sessão usa o login do Claude Code desta máquina e gasta como qualquer outra sessão. Fechar o painel encerra o turno em andamento; a conversa fica salva e continua pelo botão "Continuar".
 - Não rode o próximo comando da fábrica por conta própria depois de abrir o painel: só indique, como o `/fsf:status`.

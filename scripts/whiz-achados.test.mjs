@@ -55,7 +55,7 @@ test("achados: no parecer da spec só ❌ no checklist conta; ⚠️ e as decis�
 });
 
 test("workflow v12: entradas achados e rodada; a pré-checagem lê o review do PR para um arquivo, nunca para o shell", () => {
-  assert.match(WF, /^# Mr\. Whiz da fábrica \(v12\)/m);
+  assert.match(WF, /^# Mr\. Whiz da fábrica \(v1[3-9]\)/m, "v12 trouxe os achados; a v13, o run-name");
   assert.match(WF, /\n      achados:\n        description: [^\n]+\n        type: boolean/);
   assert.match(WF, /\n      rodada:\n/);
   const pre = passo("Pré-checagem");

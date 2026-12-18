@@ -184,6 +184,7 @@ test("sessão: abre com o comando fixo, pede permissão e pergunta no painel e c
   assert.deepEqual(o.plugins, [{ type: "local", path: "/plugins/fsf" }], "os /fsf:* rodam na versão do painel");
   assert.deepEqual(o.settingSources, ["user", "project", "local"]);
   assert.match(o.systemPrompt.append, /aberta pelo painel da fábrica/);
+  assert.equal(o.forwardSubagentText, true, "o texto dos subagentes também chega");
 
   const vinculo = JSON.parse(readFileSync(join(cwd, ARQUIVO_SESSOES), "utf8")).sessoes[id];
   assert.deepEqual([vinculo.chave, vinculo.comando, vinculo.alvo.story], ["story:7:prototipo", "/fsf:prototipo 7", 7]);
@@ -195,7 +196,7 @@ test("sessão: abre com o comando fixo, pede permissão e pergunta no painel e c
   const permissao = await esperar(() => sessaoNa(sessoes, id)?.estado === "permissao" && sessaoNa(sessoes, id), "permissão");
   assert.deepEqual(
     { ...permissao.pendente, id: "?" },
-    { id: "?", tipo: "permissao", ferramenta: "Bash", resumo: "node scripts/status.mjs", motivo: "Bash pede aprovação", podeSempre: true, perguntas: undefined },
+    { id: "?", tipo: "permissao", ferramenta: "Bash", resumo: "node scripts/status.mjs", motivo: "Bash pede aprovação", podeSempre: true, perguntas: undefined, subagente: false },
   );
   assert.equal(sessoes.responder(id, "outro-pedido", { permitir: true }).ok, false, "pedido errado não resolve o atual");
   assert.equal(sessoes.responder(id, permissao.pendente.id, { permitir: true, sempre: true }).ok, true);

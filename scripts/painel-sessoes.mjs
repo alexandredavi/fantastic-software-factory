@@ -13,7 +13,8 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 export const ARQUIVO_SESSOES = join(".fsf", "painel", "sessoes.json");
-export const LIMITE_EVENTOS = 400;
+// O Mr. Whiz local (P3) roda quatro subagentes numa sessão, cada um com dezenas de ferramentas: cabe uma execução.
+export const LIMITE_EVENTOS = 1500;
 export const LIMITE_TEXTO = 6000;
 
 // As etapas da fundação que são conversa, com o comando da skill. A chave é a do status.mjs (artifacts).
@@ -32,9 +33,17 @@ export const PEDIDO_POR_ESTAGIO = { "design-review": "prototipo", "spec-review":
 // Estados de uma sessão. "sua-vez", "permissao" e "pergunta" entram em "Aguardando você".
 export const ESPERANDO_VOCE = new Set(["sua-vez", "permissao", "pergunta"]);
 
-/** O que dá para fazer com sessão numa story: abrir o protótipo e pedir mudança no PR aberto. */
+/**
+ * O que dá para fazer com sessão numa story: abrir o protótipo, pedir mudança no PR aberto e (P3) rodar o Mr. Whiz
+ * nesta máquina. O comando do Mr. Whiz é o "Rodar aqui" que o painel já calculou (acaoDaStory, em painel.mjs): só
+ * aparece quando não duplica trabalho (nada rodando no Actions nem no modo local, review ainda não liberado).
+ */
 export function acoesDaStory(s) {
   const acoes = [];
+  const aqui = s.acao?.aqui;
+  if (aqui === `/fsf:whiz local ${s.numero}` || aqui === `/fsf:whiz local ${s.numero} review`) {
+    acoes.push({ acao: "whiz", rotulo: aqui.endsWith(" review") ? "Revisar de novo nesta máquina (Mr. Whiz)" : "Rodar o Mr. Whiz nesta máquina", comando: aqui });
+  }
   if (s.stage === "backlog" || s.stage === "design-review") {
     acoes.push({ acao: "prototipo", rotulo: s.stage === "backlog" ? "Abrir sessão do protótipo" : "Sessão do protótipo", comando: `/fsf:prototipo ${s.numero}` });
   }
@@ -79,6 +88,10 @@ export function planoDaSessao(alvo, painel, texto = "") {
     if (a.acao === "pedido") {
       if (!t) return { ok: false, erro: "Escreva o que mudar." };
       return { ok: true, chave: `story:${s.numero}:pedido:${Date.now()}`, titulo: `#${s.numero} ${s.titulo}: pedido de mudança no PR #${a.pr}`, comando: a.comando, alvo: { tipo: "story", story: s.numero, acao: "pedido" }, pedido: { pr: a.pr, texto: t } };
+    }
+    if (a.acao === "whiz") {
+      // Uma por story e estágio: a spec e o dev da mesma story são execuções diferentes do Mr. Whiz.
+      return { ok: true, chave: `story:${s.numero}:whiz:${s.stage}`, titulo: `#${s.numero} ${s.titulo}: Mr. Whiz nesta máquina`, comando: a.comando, alvo: { tipo: "story", story: s.numero, acao: "whiz" } };
     }
     return { ok: true, chave: `story:${s.numero}:prototipo`, titulo: `#${s.numero} ${s.titulo}: protótipo`, comando: a.comando, alvo: { tipo: "story", story: s.numero, acao: "prototipo" } };
   }
@@ -194,8 +207,9 @@ export function textoDoResultado(conteudo) {
 
 // Os blocos de uma mensagem (do SDK ao vivo ou do histórico) viram eventos da página.
 // Ao vivo, as mensagens "user" do SDK só trazem resultados de ferramenta: o texto da
-// pessoa já virou evento quando ela enviou (textoDaPessoa: false).
-export function eventosDaMensagem(tipo, message, { textoDaPessoa = true } = {}) {
+// pessoa já virou evento quando ela enviou (textoDaPessoa: false). pai: o id da chamada
+// do Agent quando a mensagem é de um subagente; a página aninha os eventos dentro dela.
+export function eventosDaMensagem(tipo, message, { textoDaPessoa = true, pai = null } = {}) {
   const blocos = typeof message?.content === "string" ? [{ type: "text", text: message.content }] : Array.isArray(message?.content) ? message.content : [];
   const eventos = [];
   for (const b of blocos) {
@@ -208,7 +222,9 @@ export function eventosDaMensagem(tipo, message, { textoDaPessoa = true } = {}) 
       eventos.push({ tipo: "resultado", id: String(b.tool_use_id ?? ""), erro: b.is_error === true, texto: textoDoResultado(b.content) });
     }
   }
-  return eventos;
+  if (!pai) return eventos;
+  // No subagente, o prompt que ele recebeu já está na entrada do Agent: o texto de "user" não vira evento.
+  return eventos.filter((e) => e.tipo !== "voce").map((e) => ({ ...e, pai: String(pai) }));
 }
 
 // --- Uma sessão viva (um query() do SDK) ---
@@ -273,13 +289,15 @@ class SessaoViva {
 
   #tratar(m) {
     if (m?.type === "system" && m.subtype === "init") return this.#mudar("trabalhando");
-    if (m?.type === "assistant" && !m.parent_tool_use_id) {
-      for (const e of eventosDaMensagem("assistant", m.message)) this.#emitir(e);
-      if (m.error) this.#emitir({ tipo: "erro", texto: `Erro do modelo: ${m.error}` });
+    // Mensagens de subagente (parent_tool_use_id) entram com o pai, para a página mostrar dentro da chamada do Agent.
+    const pai = m?.parent_tool_use_id ?? null;
+    if (m?.type === "assistant") {
+      for (const e of eventosDaMensagem("assistant", m.message, { pai })) this.#emitir(e);
+      if (m.error && !pai) this.#emitir({ tipo: "erro", texto: `Erro do modelo: ${m.error}` });
       return;
     }
-    if (m?.type === "user" && !m.parent_tool_use_id) {
-      for (const e of eventosDaMensagem("user", m.message, { textoDaPessoa: false })) this.#emitir(e);
+    if (m?.type === "user") {
+      for (const e of eventosDaMensagem("user", m.message, { textoDaPessoa: false, pai })) this.#emitir(e);
       return;
     }
     if (m?.type === "result") {
@@ -292,10 +310,10 @@ class SessaoViva {
   publicoPendente() {
     const p = this.pendente;
     if (!p) return null;
-    return { id: p.id, tipo: p.tipo, ferramenta: p.ferramenta, resumo: p.resumo, motivo: p.motivo, podeSempre: p.podeSempre, perguntas: p.perguntas };
+    return { id: p.id, tipo: p.tipo, ferramenta: p.ferramenta, resumo: p.resumo, motivo: p.motivo, podeSempre: p.podeSempre, perguntas: p.perguntas, subagente: p.subagente };
   }
 
-  #pedir(ferramenta, input, { signal, suggestions, decisionReason } = {}) {
+  #pedir(ferramenta, input, { signal, suggestions, decisionReason, agentID } = {}) {
     return new Promise((resolver) => {
       const pergunta = ferramenta === "AskUserQuestion";
       const perguntas = pergunta
@@ -313,6 +331,8 @@ class SessaoViva {
         resumo: pergunta ? "" : resumoDaFerramenta(ferramenta, input),
         motivo: decisionReason ? String(decisionReason).slice(0, 300) : null,
         podeSempre: Array.isArray(suggestions) && suggestions.length > 0,
+        // O pedido veio de dentro de um subagente (o Mr. Whiz local roda cada etapa num).
+        subagente: Boolean(agentID),
         perguntas,
         input,
         suggestions,
@@ -482,6 +502,8 @@ export class Sessoes {
       permissionMode: "default",
       settingSources: ["user", "project", "local"],
       systemPrompt: { type: "preset", preset: "claude_code", append, snapshot: true },
+      // O texto dos subagentes também (por padrão o SDK manda só as ferramentas): a página mostra o que cada um disse.
+      forwardSubagentText: true,
       ...(this.pluginRoot ? { plugins: [{ type: "local", path: this.pluginRoot }] } : {}),
       ...this.opcoesExtras,
     };
@@ -567,12 +589,37 @@ export class Sessoes {
     } catch {
       // Sem histórico legível: a sessão segue, só sem a conversa anterior na página.
     }
+    const filhos = await this.#historicoDosSubagentes(sdk, s.idDoSdk ?? id);
     let seq = 0;
     return msgs
       .filter((m) => !m.parent_tool_use_id && (m.type === "user" || m.type === "assistant"))
       .flatMap((m) => eventosDaMensagem(m.type, m.message))
+      .flatMap((e) => (e.tipo === "ferramenta" && filhos.has(e.id) ? [e, ...filhos.get(e.id)] : [e]))
       .slice(-LIMITE_EVENTOS)
       .map((e) => ({ seq: ++seq, historico: true, ...e }));
+  }
+
+  // Os subagentes (o Mr. Whiz local roda cada etapa num) ficam em transcrições próprias, fora do
+  // getSessionMessages. Cada mensagem traz o id da chamada da ferramenta Agent que o abriu; sem ele, o
+  // subagente fica de fora. Melhor esforço: o histórico da conversa principal não depende disto.
+  async #historicoDosSubagentes(sdk, idDoSdk) {
+    const filhos = new Map();
+    if (!sdk.listSubagents || !sdk.getSubagentMessages) return filhos;
+    try {
+      const agentes = (await sdk.listSubagents(idDoSdk, { dir: this.cwd })) ?? [];
+      for (const agente of agentes.slice(0, 50)) {
+        const msgs = (await sdk.getSubagentMessages(idDoSdk, agente, { dir: this.cwd })) ?? [];
+        for (const m of msgs) {
+          if (!m.parent_tool_use_id || (m.type !== "user" && m.type !== "assistant")) continue;
+          const pai = String(m.parent_tool_use_id);
+          if (!filhos.has(pai)) filhos.set(pai, []);
+          filhos.get(pai).push(...eventosDaMensagem(m.type, m.message, { pai }));
+        }
+      }
+    } catch {
+      // Sem os subagentes, a conversa principal aparece do mesmo jeito.
+    }
+    return filhos;
   }
 
   assinar(id, fn) {

@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | P1 implementada na 0.15.0 e P2 na 0.16.0 (18/12/2026): `/fsf:painel` com as sessões das etapas com uma pessoa, pelo Claude Agent SDK. D1 a D5 decididas (§9); P3 e P4 continuam propostas |
+| **Status** | P1 implementada na 0.15.0, P2 na 0.16.0 e P3 na 0.17.0 (18/12/2026): `/fsf:painel` com as sessões das etapas com uma pessoa e o Mr. Whiz nesta máquina, pelo Claude Agent SDK, e as execuções do Actions ligadas à story. D1 a D5 decididas (§9); o piloto local (§5.1) e a P4 continuam propostos |
 | **Comando** | `/fsf:painel` (nome provisório) |
 | **Referência** | Um kanban de sessões do Claude Code de uso interno de um colega, ligado ao Jira. Serve só de ideia: o painel é escrito do zero (design.md, Q4) |
 
@@ -109,6 +109,14 @@ O painel é um **segundo motor** do Mr. Whiz, não um substituto do Actions (D5)
 - **O que se ganha.** Você lê o que o agente fez sem abrir os logs do Actions, roda no login do Claude Code da máquina (sem `ANTHROPIC_API_KEY` nem `CLAUDE_CODE_OAUTH_TOKEN` no repositório) e não espera runner.
 - **Paralelismo local fica de fora.** Várias stories ao mesmo tempo nesta máquina pediriam um worktree por story e sessões concorrendo pela mesma máquina, que é o problema que motivou o "small batch" (§2). Se um dia fizer falta, é uma decisão própria.
 
+**Como ficou na P3 (0.17.0).**
+
+- **"Rodar o Mr. Whiz nesta máquina".** O botão aparece no detalhe da story quando o painel já mostrava o `/fsf:whiz local <n>` para copiar (story pronta para a spec ou para o dev, ou com o review por refazer), e some com a story rodando no Actions ou com o modo local ocupado por outra story. Ele abre uma sessão do painel com esse comando, tirado da mesma lista fixa (`planoDaSessao`); a chave inclui o estágio, então a spec e o dev da mesma story são sessões separadas.
+- **Os subagentes, legíveis.** A sessão pede ao Agent SDK o texto dos subagentes (`forwardSubagentText`). Cada mensagem de um subagente traz o id da chamada da ferramenta `Agent` que o abriu, e a página aninha o texto, as ferramentas e os resultados dentro dessa chamada, com o número de ferramentas no título. O prompt que o Mr. Whiz manda ao subagente não se repete como "Você". Um pedido de permissão que vem de um subagente diz isso no título. Na sessão retomada, os subagentes voltam das transcrições próprias (`listSubagents` e `getSubagentMessages`), logo depois da chamada que os abriu.
+- **As execuções do Actions ligadas à story.** O `fsf-whiz.yml` v13 dá a cada execução um nome com o número da story e a etapa (`Story #12 · dev`, `Story #12 · spec · review`, `Story #12 · dev · achados 2`) ou o número do PR do pedido `/whiz` (`PR #30 · comentário`). O nome usa só os números e as opções do disparo (que só quem tem escrita no repositório faz), nunca o título da issue nem o texto de um comentário; o painel só liga a story quando o número é só dígitos, e mostra o nome como texto. O painel liga cada execução à story pelo nome (o PR leva à story dona dele) e esconde as que o filtro do job ignorou (comentário sem `/whiz`, outra label). Produtos ainda na v12 continuam ligados só pelo evento `issues`, como na P1.
+- **O resumo de uma execução.** "Resumo" abre, na própria lista, os jobs, os passos que rodaram (os pulados ficam de fora) e as anotações de erro e de aviso do run (até 20, com 4 000 caracteres cada), tudo escrito como texto. O servidor só consulta o `gh` para uma execução que ele mesmo listou; a que terminou fica guardada, a que está rodando é lida de novo depois de 10 s.
+- **O piloto local ficou para depois.** Nada dispara o modo local sozinho: cada execução nesta máquina começa num clique.
+
 **Limite conhecido (o mesmo da referência).** As sessões criadas pelo painel são execuções próprias do Claude Code. Elas usam o login, as skills e os plugins da máquina, mas não aparecem ao vivo no app desktop, e o painel não espelha as sessões abertas no desktop.
 
 ## 6. Arquitetura
@@ -116,7 +124,7 @@ O painel é um **segundo motor** do Mr. Whiz, não um substituto do Actions (D5)
 - `/fsf:painel` (uma skill) sobe `node ${CLAUDE_PLUGIN_ROOT}/scripts/painel.mjs servir . --abrir` no diretório do produto, só em `127.0.0.1` (porta 4317 ou a próxima livre), confere `Host` e `Origin`, recusa escrita e abre o navegador. O endereço e o pid ficam em `.fsf/painel/servidor.json`; `painel.mjs parar` encerra.
 - `GET /api/painel` devolve o modelo da página: o `collect()` do `status.mjs` (com o épico de cada story), o `gh run list` do `fsf-whiz.yml` e o estado do Mr. Whiz local, já convertidos em etapas, ações e "aguardando você" (`montarPainel`, função pura e testada). A coleta roda num processo filho e fica em cache por 25 s; `?atualizar` força uma nova.
 - **As rotas de sessão (P2).** `GET /api/sessoes` devolve a lista, o estado do motor e o token da página; `GET /api/sessoes/<id>` devolve uma sessão com os eventos; `GET /api/eventos` é um fluxo SSE com os eventos de todas. As escritas são `POST /api/sessoes` (abrir) e `POST /api/sessoes/<id>/{mensagens,respostas,interromper,encerrar}`, e cada uma exige, além do `Host`: `Origin` igual à do painel, o cabeçalho `X-FSF-Token` (um segredo aleatório por servidor, comparado em tempo constante; outro site não consegue ler o `GET /api/sessoes`) e `Content-Type: application/json` (um formulário de outro site não passa), com corpo de até 64 KB. Código em `scripts/painel-sessoes.mjs`.
-- Na P1, uma execução do Actions só se liga à story quando o evento é `issues` (o título do run é o da issue). As disparadas por `workflow_dispatch` ou por comentário `/whiz` aparecem só na lista geral: ligar todas pede um `run-name` com o número da story no `fsf-whiz.yml` (P3).
+- **As execuções (P3).** O `gh run list` traz as 50 mais recentes do `fsf-whiz.yml`; o nome de cada uma (o `run-name` da v13) diz a story e a etapa (§5.1). `GET /api/execucoes/<id>` devolve o resumo de uma delas, lido com `gh run view <id> --json` e as anotações de até 5 jobs (`gh api .../check-runs/<job>/annotations`). O id precisa ser só dígitos e estar na lista que o painel mostrou; fora disso, 404 sem chamar o `gh`.
 - A interface é HTML, CSS e JS sem build, servida pelo próprio servidor. Assim o plugin continua sem dependências de runtime (`package.json`).
 - **O motor das sessões** é o Claude Agent SDK (D2, §9), na versão fixada em `scripts/painel-motor.mjs`. `/fsf:painel motor` instala com o npm fora do plugin, no cache do usuário (`~/.cache/fsf/painel-motor/<versão>` no Linux, `~/Library/Caches/...` no macOS, `%LOCALAPPDATA%\fsf\...` no Windows; `FSF_PAINEL_MOTOR` troca a pasta). Sem o motor, o painel funciona como na P1 e mostra o comando para instalar.
 
@@ -141,6 +149,8 @@ O que falta é justamente a parte específica da fábrica: a hierarquia, os gate
 | P4 | O quadro (4.3) e vários produtos no mesmo painel | — |
 
 A P1 já entrega a maior parte do valor e não depende do motor.
+
+**Limites conhecidos da P3.** Não foi conferido de ponta a ponta, com um modelo e um repositório reais: o nome da execução calculado pelo GitHub (a expressão foi conferida no YAML, não num run), as anotações lidas pelo `gh api` e o formato real das mensagens de subagente (`parent_tool_use_id` no texto encaminhado e nas transcrições lidas na retomada). Se o SDK não trouxer esse id, o subagente aparece solto na conversa, não some.
 
 **Limites conhecidos da P2.** O plugin da fábrica entra na sessão pelo caminho do painel (`plugins`), para os `/fsf:*` rodarem na mesma versão; se a mesma versão também estiver instalada pelo marketplace, não foi conferido se o Claude Code carrega as duas. As sessões vivas ficam na memória do servidor: fechar o painel encerra o turno em andamento (a conversa fica no `.jsonl` e continua com "Continuar"). Abrir uma sessão gasta o login ou a chave do Claude Code da máquina, como qualquer sessão.
 

@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Painel da fábrica</title>
 <link rel="stylesheet" href="/painel.css">
+<script src="/markdown.js" defer></script>
 <script src="/app.js" defer></script>
 </head>
 <body>
@@ -43,7 +44,10 @@
       <span id="sessao-estado" class="tag"></span>
       <button id="sessao-fechar" type="button" class="botao botao-secundario" aria-label="Fechar a sessão (ela continua rodando)">Fechar</button>
     </header>
-    <ol id="sessao-eventos" class="sessao-eventos" aria-live="polite"></ol>
+    <div class="sessao-corpo">
+      <ol id="sessao-eventos" class="sessao-eventos" aria-live="polite"></ol>
+      <button id="sessao-descer" type="button" class="botao descer" hidden>Novas mensagens ↓</button>
+    </div>
     <div id="sessao-pendente" class="sessao-pendente" hidden></div>
     <form id="sessao-form" class="sessao-form">
       <label for="sessao-texto" class="sr">Mensagem para a sessão</label>
@@ -58,7 +62,7 @@
   <footer class="rodape">
     <span id="atualizado" class="suave"></span>
     <button id="atualizar" type="button" class="botao botao-secundario">Atualizar</button>
-    <span class="suave">Só leitura: o gate continua sendo o merge do PR, no GitHub.</span>
+    <span class="suave">O painel não mergeia: o gate continua sendo o merge do PR, no GitHub.</span>
   </footer>
 </div>
 </body>

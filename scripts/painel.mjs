@@ -7,7 +7,7 @@
 // node painel.mjs [servir] [diretorio] [--porta N] [--abrir]
 //   Sobe o servidor só em 127.0.0.1 (porta 4317, ou a próxima livre) e grava .fsf/painel/servidor.json. Com um
 //   servidor já rodando para o mesmo produto, só devolve o endereço dele. --abrir abre o navegador.
-// node painel.mjs endereco [diretorio]  → espera o servidor responder (até 20 s) e imprime { ok, url }
+// node painel.mjs endereco [diretorio]  → espera o servidor responder (até 20 s) e imprime { ok, url, motorInstalado }
 // node painel.mjs parar [diretorio]     → encerra o servidor do produto
 // node painel.mjs json [diretorio]      → o modelo do painel uma vez, sem servidor
 // node painel.mjs motor [instalar]      → o estado do motor das sessões; instalar baixa o Agent SDK (fora do plugin)
@@ -35,6 +35,7 @@ const VALIDADE_MS = 25_000;
 export const ESTATICOS = {
   "/": ["index.html", "text/html; charset=utf-8"],
   "/app.js": ["app.js", "text/javascript; charset=utf-8"],
+  "/markdown.js": ["markdown.js", "text/javascript; charset=utf-8"],
   "/painel.css": ["painel.css", "text/css; charset=utf-8"],
 };
 
@@ -363,18 +364,25 @@ export function criarServidor({ carregar, pasta = PASTA_ESTATICA, validadeMs = V
     return a.length === b.length && timingSafeEqual(a, b);
   };
 
+  const LIMITE_CORPO = 64 * 1024;
+  const grandeDemais = () => Object.assign(new Error("Corpo grande demais"), { codigo: 413 });
   const lerJson = (req) =>
     new Promise((ok, falha) => {
+      if (Number(req.headers["content-length"] ?? 0) > LIMITE_CORPO) {
+        req.resume();
+        return falha(grandeDemais());
+      }
       let tamanho = 0;
+      let estourou = false;
       const partes = [];
+      // Passou do limite: para de guardar e deixa o resto escoar, para a resposta 413 chegar a quem pediu.
       req.on("data", (d) => {
         tamanho += d.length;
-        if (tamanho > 64 * 1024) {
-          falha(Object.assign(new Error("Corpo grande demais"), { codigo: 413 }));
-          req.destroy();
-        } else partes.push(d);
+        if (tamanho > LIMITE_CORPO) estourou = true;
+        else partes.push(d);
       });
       req.on("end", () => {
+        if (estourou) return falha(grandeDemais());
         try {
           ok(partes.length ? JSON.parse(Buffer.concat(partes).toString("utf8")) : {});
         } catch {
@@ -573,7 +581,7 @@ async function endereco(cwd, { esperarMs = 20_000 } = {}) {
   const ate = Date.now() + esperarMs;
   for (;;) {
     const s = await servidorVivo(cwd);
-    if (s) return saida({ ok: true, url: s.url, pid: s.pid });
+    if (s) return saida({ ok: true, url: s.url, pid: s.pid, motorInstalado: estadoDoMotor().instalado });
     if (Date.now() >= ate) return saida({ ok: false, error: `O painel não respondeu em ${esperarMs / 1000} s. Veja a saída do node painel.mjs servir.` }, 1);
     await new Promise((r) => setTimeout(r, 300));
   }

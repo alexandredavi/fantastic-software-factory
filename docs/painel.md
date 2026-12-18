@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | P1 implementada na 0.15.0 (18/12/2026): `/fsf:painel`, só leitura. D1 a D5 seguem as recomendações (§9); P2 a P4 continuam propostas |
+| **Status** | P1 implementada na 0.15.0 e P2 na 0.16.0 (18/12/2026): `/fsf:painel` com as sessões das etapas com uma pessoa, pelo Claude Agent SDK. D1 a D5 decididas (§9); P3 e P4 continuam propostas |
 | **Comando** | `/fsf:painel` (nome provisório) |
 | **Referência** | Um kanban de sessões do Claude Code de uso interno de um colega, ligado ao Jira. Serve só de ideia: o painel é escrito do zero (design.md, Q4) |
 
@@ -87,7 +87,16 @@ Ao abrir um card: a spec (Produto, Design e Técnica), os critérios de aceite c
 - **Pedido de mudança.** Num PR aberto da story, "Pedir mudança" é o equivalente local do comentário `/whiz`: abre uma sessão com `/fsf:prototipo <n> --pedido` (ou spec, ou dev).
 - **Etapas de agente.** Spec, dev, testes e review não abrem sessão: mostram a execução do Mr. Whiz, no Actions ou nesta máquina (§5.1).
 - **Atenção.** Uma sessão que terminou o turno com uma pergunta, ou que espera uma permissão, vai para "Aguardando você".
-- **Onde fica o vínculo.** `.fsf/painel/sessoes.json` no produto, fora do git (como o `.fsf/diario`): `sessionId → { story, etapa, criada }`. As conversas continuam nos `.jsonl` do próprio Claude Code. O painel não tem banco.
+- **Onde fica o vínculo.** `.fsf/painel/sessoes.json` no produto, fora do git (como o `.fsf/diario`): `sessionId → { chave, titulo, comando, alvo, criada, atualizada, ultimoEstado, idDoSdk }`. As conversas continuam nos `.jsonl` do próprio Claude Code. O painel não tem banco.
+
+**Como ficou na P2 (0.16.0).**
+
+- **O que abre sessão.** As etapas da fundação que são conversa e ainda não entraram no branch padrão (discovery, setup, PRD, backlog, design system e deploy) e o protótipo da story no backlog ou no design-review. A chave é uma por story e etapa: abrir de novo devolve a mesma sessão. "Pedir mudança" aparece com um PR aberto em design-review, spec-review ou in-review, e cada pedido é uma sessão nova: o texto da pessoa vai citado para `.fsf/pedido.md` (o mesmo arquivo do pedido `/whiz`) e a sessão roda `/fsf:<etapa> <n> --pedido`.
+- **O comando nunca vem do navegador.** A página só escolhe o alvo (`{ tipo: "story", story, acao }` ou `{ tipo: "fundacao", chave }`); o servidor confere o alvo contra o modelo atual do painel e tira o comando de uma lista fixa (`planoDaSessao`). O texto livre só existe no discovery (vai como argumento do comando) e no pedido de mudança (vai para o arquivo, citado).
+- **Permissões e perguntas.** A sessão roda no modo de permissão padrão, com as configurações e os plugins da máquina e com o plugin da fábrica na versão do painel. Cada pedido de permissão e cada `AskUserQuestion` param a sessão até a pessoa responder no painel: Permitir, Permitir sempre nesta sessão (as sugestões do próprio Claude Code), Negar com o motivo, ou as opções da pergunta e uma resposta livre. "Interromper" nega o pedido pendente e para o turno.
+- **Atenção.** "Sua vez", "Pede permissão" e "Fez uma pergunta" entram no contador do topo e no começo de "Aguardando você".
+- **Continuar.** Uma sessão parada (o painel reiniciou ou ela terminou) é retomada com `resume` no id mais recente do Claude Code; a conversa anterior, lida do `.jsonl`, aparece na frente.
+- **A conversa na página.** O texto do Claude aparece em markdown (um subconjunto: títulos, listas, tabelas, citações, código e links `https`), montado como árvore de dados e escrito com `createElement` e `textContent`. Cada ferramenta abre para mostrar a entrada e o resultado (cortados em 4 000 caracteres). A lista acompanha o fim da conversa; quem rolou para cima ganha o botão "Novas mensagens".
 
 ### 5.1 O Mr. Whiz pelo painel
 
@@ -105,10 +114,11 @@ O painel é um **segundo motor** do Mr. Whiz, não um substituto do Actions (D5)
 ## 6. Arquitetura
 
 - `/fsf:painel` (uma skill) sobe `node ${CLAUDE_PLUGIN_ROOT}/scripts/painel.mjs servir . --abrir` no diretório do produto, só em `127.0.0.1` (porta 4317 ou a próxima livre), confere `Host` e `Origin`, recusa escrita e abre o navegador. O endereço e o pid ficam em `.fsf/painel/servidor.json`; `painel.mjs parar` encerra.
-- `GET /api/painel` devolve o modelo da página: o `collect()` do `status.mjs` (com o épico de cada story), o `gh run list` do `fsf-whiz.yml` e o estado do Mr. Whiz local, já convertidos em etapas, ações e "aguardando você" (`montarPainel`, função pura e testada). A coleta roda num processo filho e fica em cache por 25 s; `?atualizar` força uma nova. As rotas de sessão (P2) ficarão em `/api/sessoes`.
+- `GET /api/painel` devolve o modelo da página: o `collect()` do `status.mjs` (com o épico de cada story), o `gh run list` do `fsf-whiz.yml` e o estado do Mr. Whiz local, já convertidos em etapas, ações e "aguardando você" (`montarPainel`, função pura e testada). A coleta roda num processo filho e fica em cache por 25 s; `?atualizar` força uma nova.
+- **As rotas de sessão (P2).** `GET /api/sessoes` devolve a lista, o estado do motor e o token da página; `GET /api/sessoes/<id>` devolve uma sessão com os eventos; `GET /api/eventos` é um fluxo SSE com os eventos de todas. As escritas são `POST /api/sessoes` (abrir) e `POST /api/sessoes/<id>/{mensagens,respostas,interromper,encerrar}`, e cada uma exige, além do `Host`: `Origin` igual à do painel, o cabeçalho `X-FSF-Token` (um segredo aleatório por servidor, comparado em tempo constante; outro site não consegue ler o `GET /api/sessoes`) e `Content-Type: application/json` (um formulário de outro site não passa), com corpo de até 64 KB. Código em `scripts/painel-sessoes.mjs`.
 - Na P1, uma execução do Actions só se liga à story quando o evento é `issues` (o título do run é o da issue). As disparadas por `workflow_dispatch` ou por comentário `/whiz` aparecem só na lista geral: ligar todas pede um `run-name` com o número da story no `fsf-whiz.yml` (P3).
 - A interface é HTML, CSS e JS sem build, servida pelo próprio servidor. Assim o plugin continua sem dependências de runtime (`package.json`).
-- **O motor das sessões** é a decisão D2 (§9).
+- **O motor das sessões** é o Claude Agent SDK (D2, §9), na versão fixada em `scripts/painel-motor.mjs`. `/fsf:painel motor` instala com o npm fora do plugin, no cache do usuário (`~/.cache/fsf/painel-motor/<versão>` no Linux, `~/Library/Caches/...` no macOS, `%LOCALAPPDATA%\fsf\...` no Windows; `FSF_PAINEL_MOTOR` troca a pasta). Sem o motor, o painel funciona como na P1 e mostra o comando para instalar.
 
 ## 7. E uma UI pronta?
 
@@ -117,7 +127,9 @@ A dúvida da conversa foi se não daria para usar uma UI existente em vez de man
 - **Open WebUI** é uma interface de chat para modelos por API (Ollama e APIs compatíveis com a da OpenAI). Ela não roda sessões do Claude Code com as skills, os plugins, as permissões e os worktrees da máquina, e não sabe nada de épicos, stories e gates. Não serve como base.
 - **O app desktop e o claude.ai/code** já têm sessões, mas não têm a visão de roadmap nem sabem dos gates da fábrica.
 
-O que falta é justamente a parte específica da fábrica: a hierarquia, os gates e o "o que precisa de mim". A parte genérica, o chat de uma sessão, é pequena sobre o motor do Claude Code. A conclusão provisória é escrever o painel. Antes da P2 (§8), vale uma pesquisa de interfaces que já embarquem sessões do Claude Code.
+- **AI Elements** (componentes de chat sobre o shadcn/ui, avaliado na P2) cobre a conversa, a ferramenta, a confirmação e a pergunta. Pede React, Tailwind e um build, e os componentes falam os tipos do AI SDK da Vercel, não os do Agent SDK. Adotar agora traria um build e um bundle versionado para um painel que roda sem dependências. A P2 aproveitou o desenho dos componentes (markdown, ferramenta que abre, acompanhar o fim da conversa) em JS puro. Volta a valer a pena se o painel virar um app maior: aí, um `painel-ui` com build, versionando só os arquivos gerados.
+
+O que falta é justamente a parte específica da fábrica: a hierarquia, os gates e o "o que precisa de mim". A parte genérica, o chat de uma sessão, é pequena sobre o motor do Claude Code. Por isso o painel foi escrito.
 
 ## 8. Fases
 
@@ -128,16 +140,18 @@ O que falta é justamente a parte específica da fábrica: a hierarquia, os gate
 | P3 | O Mr. Whiz pelo painel (§5.1): "Rodar aqui" e os subagentes do modo local legíveis, o resumo dos jobs do Actions e, depois, o piloto local | Ler o que o agente fez sem conversar com ele, e rodar sem o Actions |
 | P4 | O quadro (4.3) e vários produtos no mesmo painel | — |
 
-A P1 já entrega a maior parte do valor e não depende da decisão do motor.
+A P1 já entrega a maior parte do valor e não depende do motor.
+
+**Limites conhecidos da P2.** O plugin da fábrica entra na sessão pelo caminho do painel (`plugins`), para os `/fsf:*` rodarem na mesma versão; se a mesma versão também estiver instalada pelo marketplace, não foi conferido se o Claude Code carrega as duas. As sessões vivas ficam na memória do servidor: fechar o painel encerra o turno em andamento (a conversa fica no `.jsonl` e continua com "Continuar"). Abrir uma sessão gasta o login ou a chave do Claude Code da máquina, como qualquer sessão.
 
 ## 9. Decisões
 
-D1 a D4 seguem a recomendação (aprovada em 18/12/2026 para começar a P1); a D2 só pesa a partir da P2.
+D1 a D4 seguem a recomendação (aprovada em 18/12/2026 para começar a P1). A D2 foi decidida para a P2.
 
 | ID | Decisão | Opções | Recomendação |
 |---|---|---|---|
 | D1 | Visão padrão | Linha de produção, Aguardando você ou Quadro | Linha de produção, com "Aguardando você" como contador fixo no topo |
-| D2 | Motor das sessões | (a) Claude Agent SDK, como a referência: permissões (`canUseTool`), fila de mensagens, interrupção e `resume` prontos. É a primeira dependência de runtime do plugin, instalada fora dele (num cache do usuário) e com versão fixada. (b) A CLI `claude -p` com `--input-format stream-json --output-format stream-json` e `--resume`, como subprocesso: sem dependência, mas o pedido de permissão interativo exige uma ferramenta MCP de permissão própria | (a): permissão e interrupção são o centro de uma sessão com uma pessoa no loop, e a referência já mostrou que o SDK resolve isso. Decidir antes da P2 |
+| D2 | Motor das sessões | (a) Claude Agent SDK, como a referência: permissões (`canUseTool`), fila de mensagens, interrupção e `resume` prontos. É a primeira dependência de runtime do plugin, instalada fora dele (num cache do usuário) e com versão fixada. (b) A CLI `claude -p` com `--input-format stream-json --output-format stream-json` e `--resume`, como subprocesso: sem dependência, mas o pedido de permissão interativo exige uma ferramenta MCP de permissão própria | **Decidido (18/12/2026):** (a), na versão 0.3.353, fixada. Permissão e interrupção são o centro de uma sessão com uma pessoa no loop |
 | D3 | Um produto por painel ou vários | O painel sobe no diretório de um produto, ou lista os produtos da máquina | Um por painel na P1; vários na P4 |
 | D4 | Nome | `/fsf:painel`, `/fsf:linha`, `/fsf:ui` | `/fsf:painel` |
 | D5 | O painel orquestra o Mr. Whiz? | Só mostra o do Actions; substitui o Actions; ou vira um segundo motor | **Decidido (18/12/2026):** segundo motor. O Actions continua o padrão; o painel oferece "Rodar aqui" por story e, opcional, o piloto local, uma story por vez (§5.1) |

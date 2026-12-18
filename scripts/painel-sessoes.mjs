@@ -163,13 +163,50 @@ export function resumoDaFerramenta(nome, input = {}) {
   }
 }
 
+export const LIMITE_DETALHE = 4000;
+
+function cortar(texto, limite = LIMITE_DETALHE) {
+  const s = String(texto ?? "");
+  return s.length > limite ? `${s.slice(0, limite)}\n… (${s.length - limite} caracteres cortados)` : s;
+}
+
+// A entrada de uma ferramenta para abrir no detalhe: o comando ou o JSON, cortado.
+export function entradaDaFerramenta(nome, input = {}) {
+  if ((nome === "Bash" || nome === "PowerShell") && typeof input?.command === "string") return cortar(input.command);
+  try {
+    return cortar(JSON.stringify(input ?? {}, null, 2));
+  } catch {
+    return "";
+  }
+}
+
+// O resultado de uma ferramenta (bloco tool_result): só o texto, cortado.
+export function textoDoResultado(conteudo) {
+  if (typeof conteudo === "string") return cortar(conteudo);
+  if (!Array.isArray(conteudo)) return "";
+  return cortar(
+    conteudo
+      .map((c) => (c?.type === "text" ? String(c.text ?? "") : c?.type === "image" ? "[imagem]" : ""))
+      .filter(Boolean)
+      .join("\n"),
+  );
+}
+
 // Os blocos de uma mensagem (do SDK ao vivo ou do histórico) viram eventos da página.
-function eventosDaMensagem(tipo, message) {
+// Ao vivo, as mensagens "user" do SDK só trazem resultados de ferramenta: o texto da
+// pessoa já virou evento quando ela enviou (textoDaPessoa: false).
+export function eventosDaMensagem(tipo, message, { textoDaPessoa = true } = {}) {
   const blocos = typeof message?.content === "string" ? [{ type: "text", text: message.content }] : Array.isArray(message?.content) ? message.content : [];
   const eventos = [];
   for (const b of blocos) {
-    if (b?.type === "text" && String(b.text ?? "").trim()) eventos.push({ tipo: tipo === "user" ? "voce" : "claude", texto: String(b.text) });
-    else if (b?.type === "tool_use" && tipo === "assistant") eventos.push({ tipo: "ferramenta", nome: String(b.name ?? ""), resumo: resumoDaFerramenta(b.name, b.input) });
+    if (b?.type === "text" && String(b.text ?? "").trim()) {
+      if (tipo === "assistant") eventos.push({ tipo: "claude", texto: String(b.text) });
+      else if (textoDaPessoa) eventos.push({ tipo: "voce", texto: String(b.text) });
+    } else if (b?.type === "tool_use" && tipo === "assistant") {
+      eventos.push({ tipo: "ferramenta", id: String(b.id ?? ""), nome: String(b.name ?? ""), resumo: resumoDaFerramenta(b.name, b.input), entrada: entradaDaFerramenta(b.name, b.input) });
+    } else if (b?.type === "tool_result" && tipo === "user") {
+      eventos.push({ tipo: "resultado", id: String(b.tool_use_id ?? ""), erro: b.is_error === true, texto: textoDoResultado(b.content) });
+    }
   }
   return eventos;
 }
@@ -177,12 +214,13 @@ function eventosDaMensagem(tipo, message) {
 // --- Uma sessão viva (um query() do SDK) ---
 
 class SessaoViva {
-  constructor({ id, sdk, opcoes, aoEvento, aoFim, aoId }) {
+  constructor({ id, sdk, opcoes, aoEvento, aoFim, aoId, eventosIniciais = [] }) {
     this.id = id;
     this.estado = "iniciando";
     this.pendente = null;
-    this.eventos = [];
-    this.seq = 0;
+    // Retomada: a conversa anterior (do .jsonl) vem na frente, e a numeração continua dela.
+    this.eventos = eventosIniciais.slice(-LIMITE_EVENTOS);
+    this.seq = this.eventos.at(-1)?.seq ?? 0;
     this.fila = new Fila();
     this.aoEvento = aoEvento;
     this.erroStderr = [];
@@ -238,6 +276,10 @@ class SessaoViva {
     if (m?.type === "assistant" && !m.parent_tool_use_id) {
       for (const e of eventosDaMensagem("assistant", m.message)) this.#emitir(e);
       if (m.error) this.#emitir({ tipo: "erro", texto: `Erro do modelo: ${m.error}` });
+      return;
+    }
+    if (m?.type === "user" && !m.parent_tool_use_id) {
+      for (const e of eventosDaMensagem("user", m.message, { textoDaPessoa: false })) this.#emitir(e);
       return;
     }
     if (m?.type === "result") {
@@ -360,6 +402,8 @@ export class Sessoes {
     this.opcoesExtras = opcoesExtras;
     this.arquivo = join(cwd, ARQUIVO_SESSOES);
     this.vivas = new Map();
+    // As que terminaram enquanto o painel roda: os eventos ficam para a página (o erro, por exemplo, não está no .jsonl).
+    this.terminadas = new Map();
     this.ouvintes = new Map();
     this.ouvintesGerais = new Set();
   }
@@ -443,10 +487,12 @@ export class Sessoes {
     };
   }
 
-  #iniciar(sdk, id, extra, titulo) {
+  #iniciar(sdk, id, extra, titulo, eventosIniciais = []) {
+    this.terminadas.delete(id);
     const viva = new SessaoViva({
       id,
       sdk,
+      eventosIniciais,
       opcoes: { ...this.#opcoes(titulo), ...extra },
       aoEvento: (s, ev) => {
         if (ev.tipo === "estado") this.#atualizar(s.id, { ultimoEstado: ev.estado });
@@ -454,7 +500,9 @@ export class Sessoes {
         for (const fn of this.ouvintesGerais) fn(s.id, ev);
       },
       aoFim: (s) => {
-        if (this.vivas.get(s.id) === s) this.vivas.delete(s.id);
+        if (this.vivas.get(s.id) !== s) return;
+        this.vivas.delete(s.id);
+        this.terminadas.set(s.id, s.eventos);
       },
       // Retomar uma sessão pode continuar com outro id no Claude Code: o próximo resume usa o mais novo.
       aoId: (antigo, novo) => this.#atualizar(antigo, { idDoSdk: novo }),
@@ -471,7 +519,8 @@ export class Sessoes {
     if (!viva || viva.estado === "encerrada" || viva.estado === "erro") {
       if (viva) viva.encerrar();
       const sdk = await this.carregarSdk();
-      viva = this.#iniciar(sdk, id, { resume: s.idDoSdk ?? id }, s.titulo);
+      const anteriores = this.terminadas.get(id) ?? (await this.#historico(sdk, id, s));
+      viva = this.#iniciar(sdk, id, { resume: s.idDoSdk ?? id }, s.titulo, anteriores);
     }
     const r = viva.enviar(texto);
     if (r.ok) this.#atualizar(id, {});
@@ -499,22 +548,31 @@ export class Sessoes {
 
   /** Os eventos para a página: os da sessão viva, ou o histórico do .jsonl do Claude Code quando ela está parada. */
   async eventos(id) {
-    const viva = this.vivas.get(id);
+    const viva = this.vivas.get(id) ?? null;
     if (viva) return viva.eventos;
+    if (this.terminadas.has(id)) return this.terminadas.get(id);
     const s = this.vinculos()[id];
     if (!s) return [];
     try {
-      const sdk = await this.carregarSdk();
-      const msgs = (await sdk.getSessionMessages?.(s.idDoSdk ?? id, { dir: this.cwd })) ?? [];
-      let seq = 0;
-      return msgs
-        .filter((m) => !m.parent_tool_use_id && (m.type === "user" || m.type === "assistant"))
-        .flatMap((m) => eventosDaMensagem(m.type, m.message))
-        .slice(-LIMITE_EVENTOS)
-        .map((e) => ({ seq: ++seq, historico: true, ...e }));
+      return await this.#historico(await this.carregarSdk(), id, s);
     } catch (e) {
       return [{ seq: 1, tipo: "erro", texto: `Não consegui ler o histórico: ${String(e?.message ?? e).slice(0, 300)}` }];
     }
+  }
+
+  async #historico(sdk, id, s) {
+    let msgs = [];
+    try {
+      msgs = (await sdk.getSessionMessages?.(s.idDoSdk ?? id, { dir: this.cwd })) ?? [];
+    } catch {
+      // Sem histórico legível: a sessão segue, só sem a conversa anterior na página.
+    }
+    let seq = 0;
+    return msgs
+      .filter((m) => !m.parent_tool_use_id && (m.type === "user" || m.type === "assistant"))
+      .flatMap((m) => eventosDaMensagem(m.type, m.message))
+      .slice(-LIMITE_EVENTOS)
+      .map((e) => ({ seq: ++seq, historico: true, ...e }));
   }
 
   assinar(id, fn) {

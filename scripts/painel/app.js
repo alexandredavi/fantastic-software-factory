@@ -39,6 +39,8 @@ const estado = {
   aberta: null, // id da sessão no diálogo
   ultimoSeq: 0,
   fonte: null,
+  ferramentas: new Map(), // id da chamada → <details> no diálogo, para pendurar o resultado
+  grudado: true, // o diálogo acompanha o fim da conversa
 };
 const $ = (id) => document.getElementById(id);
 
@@ -515,14 +517,47 @@ function sessaoAberta() {
   return (estado.sessoes?.sessoes ?? []).find((x) => x.id === estado.aberta) ?? null;
 }
 
+// A árvore do markdown.js vira nós do DOM. Texto entra só como nó de texto.
+function noDaArvore(n) {
+  if (typeof n === "string") return document.createTextNode(n);
+  return el(n.t, n.a ?? {}, ...(n.c ?? []).map(noDaArvore));
+}
+
+function textoDoClaude(texto) {
+  const md = globalThis.FsfMarkdown;
+  return md ? el("div", { class: "ev-texto md" }, ...md.arvore(texto).map(noDaArvore)) : el("div", { class: "ev-texto" }, texto);
+}
+
+function linhaDeFerramenta(ev) {
+  const situacao = el("span", { class: "ferr-estado" }, "em andamento");
+  const detalhe = el(
+    "details",
+    { class: "ferr" },
+    el("summary", {}, el("span", { class: "mono ferr-nome" }, ev.nome), ev.resumo ? el("span", { class: "mono suave ferr-resumo" }, ev.resumo) : null, situacao),
+    ev.entrada ? el("div", { class: "ferr-bloco" }, el("span", { class: "ev-quem" }, "Entrada"), el("pre", {}, ev.entrada)) : null,
+  );
+  if (ev.id) estado.ferramentas.set(ev.id, detalhe);
+  return el("li", { class: "ev ev-ferramenta" }, detalhe);
+}
+
+// O resultado não ganha linha própria: entra na chamada que o pediu.
+function penduraResultado(ev) {
+  const detalhe = estado.ferramentas.get(ev.id);
+  if (!detalhe) return;
+  const situacao = detalhe.querySelector(".ferr-estado");
+  situacao.textContent = ev.erro ? "erro" : "ok";
+  situacao.classList.add(ev.erro ? "ferr-erro" : "ferr-ok");
+  if (ev.texto) detalhe.append(el("div", { class: "ferr-bloco" }, el("span", { class: "ev-quem" }, ev.erro ? "Erro" : "Resultado"), el("pre", {}, ev.texto)));
+}
+
 function linhaDeEvento(ev) {
   switch (ev.tipo) {
     case "voce":
       return el("li", { class: "ev ev-voce" }, el("span", { class: "ev-quem" }, "Você"), el("div", { class: "ev-texto" }, ev.texto));
     case "claude":
-      return el("li", { class: "ev ev-claude" }, el("span", { class: "ev-quem" }, "Claude"), el("div", { class: "ev-texto" }, ev.texto));
+      return el("li", { class: "ev ev-claude" }, el("span", { class: "ev-quem" }, "Claude"), textoDoClaude(ev.texto));
     case "ferramenta":
-      return el("li", { class: "ev ev-ferramenta" }, el("span", { class: "mono" }, ev.nome), ev.resumo ? el("span", { class: "mono suave" }, ev.resumo) : null);
+      return linhaDeFerramenta(ev);
     case "permissao":
       return el("li", { class: "ev ev-nota" }, `Pediu permissão: ${ev.pendente?.ferramenta ?? ""}${ev.pendente?.resumo ? ` · ${ev.pendente.resumo}` : ""}`);
     case "pergunta":
@@ -538,13 +573,23 @@ function linhaDeEvento(ev) {
   }
 }
 
-function adicionarEvento(ev) {
-  const linha = linhaDeEvento(ev);
-  if (!linha) return;
+function irParaOFim() {
   const lista = $("sessao-eventos");
-  const noFim = lista.scrollTop + lista.clientHeight >= lista.scrollHeight - 40;
-  lista.append(linha);
-  if (noFim) lista.scrollTop = lista.scrollHeight;
+  lista.scrollTop = lista.scrollHeight;
+  estado.grudado = true;
+  $("sessao-descer").hidden = true;
+}
+
+function adicionarEvento(ev) {
+  if (ev.tipo === "resultado") penduraResultado(ev);
+  else {
+    const linha = linhaDeEvento(ev);
+    if (!linha) return;
+    $("sessao-eventos").append(linha);
+  }
+  // Quem rolou para cima para ler não é puxado de volta: ganha o botão de novas mensagens.
+  if (estado.grudado) irParaOFim();
+  else if (ev.tipo !== "resultado") $("sessao-descer").hidden = false;
 }
 
 function desenharPendente(x) {
@@ -620,6 +665,9 @@ function desenharCabecaDoDialogo() {
 async function abrirDialogo(id) {
   estado.aberta = id;
   estado.ultimoSeq = 0;
+  estado.ferramentas = new Map();
+  estado.grudado = true;
+  $("sessao-descer").hidden = true;
   $("sessao-eventos").replaceChildren();
   const d = $("sessao");
   if (!d.open) d.showModal();
@@ -631,16 +679,16 @@ async function abrirDialogo(id) {
     const x = (estado.sessoes?.sessoes ?? []).find((y) => y.id === id);
     if (x) Object.assign(x, dados.sessao);
     else estado.sessoes?.sessoes.push(dados.sessao);
+    // Os que chegaram pelo fluxo enquanto a leitura corria já estão na tela: a numeração evita repetir.
     for (const ev of dados.eventos) {
-      if (ev.historico || ev.seq > estado.ultimoSeq) {
-        if (!ev.historico) estado.ultimoSeq = ev.seq;
+      if (ev.seq > estado.ultimoSeq) {
+        estado.ultimoSeq = ev.seq;
         adicionarEvento(ev);
       }
     }
-    if (dados.eventos.some((ev) => ev.historico)) adicionarEvento({ tipo: "decisao", texto: "Histórico da sessão. Escreva abaixo para continuar de onde parou." });
+    if (!dados.sessao.viva && dados.eventos.length) adicionarEvento({ tipo: "decisao", texto: "Sessão parada. Escreva abaixo para continuar de onde parou." });
     desenharCabecaDoDialogo();
-    const lista = $("sessao-eventos");
-    lista.scrollTop = lista.scrollHeight;
+    irParaOFim();
   } catch (e) {
     adicionarEvento({ tipo: "erro", texto: `Não consegui ler a sessão: ${e.message}` });
   }
@@ -650,6 +698,12 @@ async function abrirDialogo(id) {
 function ligarDialogo() {
   const d = $("sessao");
   $("sessao-fechar").addEventListener("click", () => d.close());
+  const lista = $("sessao-eventos");
+  lista.addEventListener("scroll", () => {
+    estado.grudado = lista.scrollTop + lista.clientHeight >= lista.scrollHeight - 40;
+    if (estado.grudado) $("sessao-descer").hidden = true;
+  });
+  $("sessao-descer").addEventListener("click", irParaOFim);
   d.addEventListener("close", () => {
     estado.aberta = null;
   });
@@ -672,6 +726,7 @@ function ligarDialogo() {
     try {
       await postar(`/api/sessoes/${estado.aberta}/mensagens`, { texto: t });
       texto.value = "";
+      irParaOFim();
     } catch (e) {
       adicionarEvento({ tipo: "erro", texto: `Não consegui enviar: ${e.message}` });
     } finally {

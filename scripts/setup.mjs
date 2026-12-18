@@ -103,10 +103,29 @@ export function patchTurbopackRoot(src) {
   return src.slice(0, at) + `\n  turbopack: {\n    ${linha}\n  },` + src.slice(at);
 }
 
+// O lint olha só as pastas do produto: o "eslint" do create-next-app varre a raiz e pega uma pasta solta (ex.: um
+// clone do repo da fábrica). --no-error-on-unmatched-pattern: o e2e só nasce no /fsf:dev.
+export const LINT = 'eslint --no-error-on-unmatched-pattern src e2e scripts eslint-rules "*.{ts,mjs}"';
+
 export function addScripts(pkg) {
   // next typegen gera os tipos de rota (LayoutProps, PageProps) que o tsc precisa antes do primeiro build.
   pkg.scripts = { ...pkg.scripts, typecheck: pkg.scripts?.typecheck ?? "next typegen && tsc --noEmit" };
+  if (pkg.scripts.lint === "eslint") pkg.scripts.lint = LINT;
   return pkg;
+}
+
+// O include do create-next-app (**/*.ts, **/*.tsx, **/*.mts) pega qualquer pasta da raiz: uma pasta solta, fora do
+// produto, quebra o tsc e o next build. Retro do Fuça (2026-12-18): ~25 etapas contornaram à mão. Só troca os
+// padrões do create-next-app; um include já mudado à mão fica como está.
+const INCLUDE_AMPLO = new Set(["**/*.ts", "**/*.tsx", "**/*.mts"]);
+const INCLUDE_PRODUTO = ["src/**/*.ts", "src/**/*.tsx", "e2e/**/*.ts", "*.ts", "*.mts"];
+export function patchTsconfigInclude(text) {
+  const json = JSON.parse(text);
+  if (!Array.isArray(json.include) || !json.include.some((p) => INCLUDE_AMPLO.has(p))) return text;
+  const resto = json.include.filter((p) => !INCLUDE_AMPLO.has(p) && !INCLUDE_PRODUTO.includes(p));
+  const at = resto.indexOf("next-env.d.ts") + 1;
+  json.include = [...resto.slice(0, at), ...INCLUDE_PRODUTO, ...resto.slice(at)];
+  return JSON.stringify(json, null, 2) + "\n";
 }
 
 // Copia src → dst sem sobrescrever.
@@ -218,6 +237,13 @@ export function setup(opts = {}) {
   if (existsSync(ncPath)) {
     try { writeFileSync(ncPath, patchTurbopackRoot(readFileSync(ncPath, "utf8"))); }
     catch (err) { notes.push(`${err.message} Adicione turbopack: { root: process.cwd() } à mão.`); }
+  }
+
+  // 3c. tsconfig com include restrito (idempotente; JSON que não parseia vira aviso).
+  const tsPath = join(cwd, "tsconfig.json");
+  if (existsSync(tsPath)) {
+    try { writeFileSync(tsPath, patchTsconfigInclude(readFileSync(tsPath, "utf8"))); }
+    catch (err) { notes.push(`tsconfig.json não foi ajustado (${err.message}): troque os padrões **/* do include por src, e2e e os arquivos de config da raiz.`); }
   }
 
   // 4. Regras de lint do Design System e das camadas (idempotente).

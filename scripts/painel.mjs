@@ -2,7 +2,8 @@
 // Painel da fábrica (docs/painel.md): uma página local sobre o estado que o status.mjs já calcula. Responde "onde
 // está cada coisa" (a linha de produção: fundação, épicos, stories e etapas) e "o que precisa de mim" (aguardando
 // você). P1: só leitura. P2: as sessões do Claude Code das etapas com uma pessoa, abertas e continuadas pelo card
-// (painel-sessoes.mjs, pelo Agent SDK do painel-motor.mjs). O gate continua sendo o merge do PR, no GitHub.
+// (painel-sessoes.mjs, pelo Agent SDK do painel-motor.mjs). P3: o Mr. Whiz nesta máquina como sessão do painel, com
+// os subagentes legíveis, e o resumo de cada execução do Actions. O gate continua sendo o merge do PR, no GitHub.
 //
 // node painel.mjs [servir] [diretorio] [--porta N] [--abrir]
 //   Sobe o servidor só em 127.0.0.1 (porta 4317, ou a próxima livre) e grava .fsf/painel/servidor.json. Com um
@@ -12,7 +13,8 @@
 // node painel.mjs json [diretorio]      → o modelo do painel uma vez, sem servidor
 // node painel.mjs motor [instalar]      → o estado do motor das sessões; instalar baixa o Agent SDK (fora do plugin)
 //
-// Testes: FSF_GH_FIXTURE (o do status.mjs) e FSF_RUNS_FIXTURE=<arquivo.json> (a saída do gh run list).
+// Testes: FSF_GH_FIXTURE (o do status.mjs), FSF_RUNS_FIXTURE=<arquivo.json> (a saída do gh run list) e
+// FSF_RUN_VIEW_FIXTURE=<arquivo.json> ({ "<id>": saída do gh run view --json jobs, com "anotacoes": [...] }).
 
 import { execFile, spawn } from "node:child_process";
 import { randomBytes, timingSafeEqual } from "node:crypto";
@@ -179,17 +181,26 @@ export function fundacaoDoProduto(status) {
   });
 }
 
+const FIM = { success: "sucesso", failure: "falha", timed_out: "falha", startup_failure: "falha", cancelled: "cancelada", skipped: "ignorada" };
+const estadoDaExecucao = (status, conclusion) => (RODANDO.has(status) ? "rodando" : status === "completed" ? FIM[conclusion] ?? "outro" : "outro");
+
 export function normalizarExecucao(r) {
-  const fim = { success: "sucesso", failure: "falha", timed_out: "falha", startup_failure: "falha", cancelled: "cancelada" };
-  const estado = RODANDO.has(r.status) ? "rodando" : r.status === "completed" ? fim[r.conclusion] ?? "outro" : "outro";
-  return { id: r.databaseId ?? null, estado, evento: r.event ?? null, titulo: r.displayTitle ?? "", url: r.url ?? null, criado: r.createdAt ?? null };
+  return { id: r.databaseId ?? null, estado: estadoDaExecucao(r.status, r.conclusion), evento: r.event ?? null, titulo: r.displayTitle ?? "", url: r.url ?? null, criado: r.createdAt ?? null };
 }
 
-// A story da execução: só quando dá para saber. O evento issues (label ready-for-dev) leva o título da story; as
-// execuções por workflow_dispatch e por comentário não dizem a story no título (fica para a P3, com um run-name).
-function storyDaExecucao(r, stories) {
-  if (r.evento !== "issues") return null;
-  return stories.find((s) => s.title === r.titulo)?.number ?? null;
+/**
+ * A story e a etapa de uma execução. O fsf-whiz v13 dá o nome "Story #N · dev|spec[ · review| · achados R]" ou
+ * "PR #N · comentário" (um pedido /whiz: a story é a dona do PR). Até a v12, só o evento issues (label ready-for-dev)
+ * dizia a story, pelo título dela.
+ */
+export function descreverExecucao(r, stories) {
+  const t = String(r.titulo ?? "");
+  const st = /^Story #(\d+) · (.+)$/.exec(t);
+  if (st) return { story: Number(st[1]), etapa: st[2] };
+  const pr = /^PR #(\d+) · /.exec(t);
+  if (pr) return { story: stories.find((s) => s.pr?.number === Number(pr[1]))?.number ?? null, etapa: `pedido /whiz no PR #${pr[1]}` };
+  if (r.evento === "issues") return { story: stories.find((s) => s.title === t)?.number ?? null, etapa: "dev" };
+  return { story: null, etapa: null };
 }
 
 function separarEpico(titulo) {
@@ -201,10 +212,15 @@ function separarEpico(titulo) {
 export function montarPainel(status, execucoes = { disponivel: false, lista: [] }, agora = new Date()) {
   const ctx = contexto(status);
   const storiesBrutas = status.stories ?? [];
-  const runs = (execucoes.lista ?? []).map((r) => {
-    const e = r.estado ? r : normalizarExecucao(r);
-    return { ...e, story: storyDaExecucao(e, storiesBrutas) };
-  });
+  // Execuções ignoradas (o filtro do job barrou: um comentário de PR sem /whiz, outra label) não são do Mr. Whiz.
+  const runs = (execucoes.lista ?? [])
+    .map((r) => (r.estado ? r : normalizarExecucao(r)))
+    .filter((e) => e.estado !== "ignorada")
+    .map((e) => {
+      const d = descreverExecucao(e, storiesBrutas);
+      const titulo = storiesBrutas.find((s) => s.number === d.story)?.title ?? null;
+      return { ...e, ...d, nome: d.story ? `#${d.story}${titulo ? ` ${titulo}` : ""}${d.etapa ? ` · ${d.etapa}` : ""}` : e.titulo };
+    });
   const stories = storiesBrutas.map((s) => ({
     numero: s.number,
     titulo: s.title,
@@ -288,11 +304,63 @@ export async function lerExecucoes(cwd, status, env = process.env) {
   if (status.github !== "ok") return { disponivel: false, lista: [], motivo: "sem GitHub" };
   if (!status.whiz) return { disponivel: false, lista: [], motivo: "Mr. Whiz não instalado no Actions" };
   try {
-    const out = await executar("gh", ["run", "list", "--workflow", "fsf-whiz.yml", "--limit", "20", "--json", "databaseId,status,conclusion,event,displayTitle,createdAt,url"], { cwd, env });
+    const out = await executar("gh", ["run", "list", "--workflow", "fsf-whiz.yml", "--limit", "50", "--json", "databaseId,status,conclusion,event,displayTitle,createdAt,url"], { cwd, env });
     return { disponivel: true, lista: JSON.parse(out || "[]") };
   } catch (e) {
     return { disponivel: false, lista: [], motivo: `gh run list falhou: ${String(e.stderr || e.message).trim().slice(0, 300)}` };
   }
+}
+
+/** O resumo de uma execução para a página: jobs, passos que rodaram e as anotações (::error:: e ::warning::). */
+export function normalizarDetalhe(run, anotacoes = []) {
+  const corte = (t, n) => {
+    const x = String(t ?? "");
+    return x.length > n ? `${x.slice(0, n)}…` : x;
+  };
+  return {
+    id: run.databaseId ?? null,
+    estado: estadoDaExecucao(run.status, run.conclusion),
+    titulo: run.displayTitle ?? "",
+    url: run.url ?? null,
+    jobs: (run.jobs ?? []).map((j) => ({
+      nome: j.name ?? "",
+      estado: estadoDaExecucao(j.status, j.conclusion),
+      inicio: j.startedAt ?? null,
+      fim: j.completedAt ?? null,
+      url: j.url ?? null,
+      // Os passos pulados são os caminhos que esta execução não tomou (outra etapa, pedido): ficam de fora.
+      passos: (j.steps ?? []).filter((p) => p.conclusion !== "skipped").map((p) => ({ nome: p.name ?? "", estado: estadoDaExecucao(p.status, p.conclusion) })),
+    })),
+    anotacoes: anotacoes.slice(0, 20).map((a) => ({ nivel: a.annotation_level ?? "notice", titulo: corte(a.title, 200), mensagem: corte(a.message, 4000) })),
+  };
+}
+
+// O id de uma execução vem da URL: só dígitos, e só um que o painel listou (nenhum outro id chega ao gh).
+export const ID_DE_EXECUCAO = /^\d{1,20}$/;
+
+export async function lerDetalheDaExecucao(cwd, id, env = process.env) {
+  if (!ID_DE_EXECUCAO.test(String(id))) return { ok: false, erro: "Execução inválida." };
+  if (env.FSF_RUN_VIEW_FIXTURE) {
+    const x = JSON.parse(readFileSync(env.FSF_RUN_VIEW_FIXTURE, "utf8"))[id];
+    return x ? { ok: true, execucao: normalizarDetalhe(x, x.anotacoes ?? []) } : { ok: false, erro: "Execução desconhecida." };
+  }
+  let run;
+  try {
+    run = JSON.parse(await executar("gh", ["run", "view", String(id), "--json", "databaseId,status,conclusion,displayTitle,url,jobs"], { cwd, env }));
+  } catch (e) {
+    return { ok: false, erro: `gh run view falhou: ${String(e.stderr || e.message).trim().slice(0, 300)}` };
+  }
+  // O job do Actions é um check run: as anotações dele são o motivo de uma parada e os comandos que o allowedTools negou.
+  const anotacoes = [];
+  for (const j of (run.jobs ?? []).slice(0, 5)) {
+    if (!ID_DE_EXECUCAO.test(String(j.databaseId ?? ""))) continue;
+    try {
+      anotacoes.push(...JSON.parse(await executar("gh", ["api", `repos/{owner}/{repo}/check-runs/${j.databaseId}/annotations`], { cwd, env })));
+    } catch {
+      // Sem anotações legíveis: o resumo sai só com os passos.
+    }
+  }
+  return { ok: true, execucao: normalizarDetalhe(run, anotacoes) };
 }
 
 export async function carregarPainel(cwd, env = process.env) {
@@ -329,7 +397,7 @@ function responder(res, codigo, corpo, tipo = "application/json; charset=utf-8")
  * cabeçalho X-FSF-Token (um segredo aleatório por servidor, que só a própria página consegue ler em /api/sessoes) e
  * corpo JSON de até 64 KB: um site de fora não abre sessão nem roda comando, nem por formulário, nem por fetch.
  */
-export function criarServidor({ carregar, pasta = PASTA_ESTATICA, validadeMs = VALIDADE_MS, sessoes = null, motor = () => estadoDoMotor(), token = randomBytes(24).toString("hex") } = {}) {
+export function criarServidor({ carregar, pasta = PASTA_ESTATICA, validadeMs = VALIDADE_MS, sessoes = null, motor = () => estadoDoMotor(), token = randomBytes(24).toString("hex"), lerExecucao = null } = {}) {
   let cache = null;
   let quando = 0;
   let emCurso = null;
@@ -351,6 +419,20 @@ export function criarServidor({ carregar, pasta = PASTA_ESTATICA, validadeMs = V
       });
     return emCurso;
   };
+
+  // O resumo de uma execução que já terminou não muda: fica guardado. Uma rodando é lida de novo depois de 10 s.
+  const detalhes = new Map();
+  async function detalheDaExecucao(id) {
+    const r = await obter(false);
+    if (!r.ok) return { codigo: 502, corpo: r };
+    const conhecidas = [...(r.painel.execucoes ?? []), ...(r.painel.epicos ?? []).flatMap((e) => e.stories.flatMap((s) => s.execucoes ?? []))];
+    if (!conhecidas.some((x) => String(x.id) === id)) return { codigo: 404, corpo: { ok: false, erro: "Execução que o painel não listou" } };
+    const guardado = detalhes.get(id);
+    if (guardado && (guardado.execucao.estado !== "rodando" || Date.now() - guardado.quando < 10_000)) return { codigo: 200, corpo: { ok: true, execucao: guardado.execucao } };
+    const d = await lerExecucao(id);
+    if (d.ok) detalhes.set(id, { quando: Date.now(), execucao: d.execucao });
+    return { codigo: d.ok ? 200 : 502, corpo: d };
+  }
 
   const fluxos = new Set();
   const pararDeOuvir = sessoes?.assinarTudo((id, ev) => {
@@ -450,6 +532,11 @@ export function criarServidor({ carregar, pasta = PASTA_ESTATICA, validadeMs = V
     if (url.pathname === "/api/sessoes") {
       if (!sessoes) return responder(res, 200, { ok: true, disponivel: false, sessoes: [] });
       return responder(res, 200, { ok: true, disponivel: true, motor: motor(), token, sessoes: sessoes.lista() });
+    }
+    const execucao = /^\/api\/execucoes\/(\d{1,20})$/.exec(url.pathname);
+    if (execucao && lerExecucao) {
+      const { codigo, corpo } = await detalheDaExecucao(execucao[1]);
+      return responder(res, codigo, corpo);
     }
     const unica = /^\/api\/sessoes\/([0-9a-f-]{36})$/.exec(url.pathname);
     if (unica && sessoes) {
@@ -559,7 +646,7 @@ async function servir(cwd, { porta = PORTA_PADRAO, abrir = false } = {}) {
   }
   // As sessões (P2) existem sempre; o motor (o Agent SDK) só é carregado quando a pessoa abre a primeira.
   const sessoes = new Sessoes({ cwd: resolve(cwd), carregarSdk: () => carregarSdk(), pluginRoot: dirname(AQUI) });
-  const server = criarServidor({ carregar: () => carregarPainel(cwd), sessoes });
+  const server = criarServidor({ carregar: () => carregarPainel(cwd), sessoes, lerExecucao: (id) => lerDetalheDaExecucao(cwd, id) });
   const p = await escutar(server, porta);
   const url = `http://127.0.0.1:${p}/`;
   const arquivo = caminhoServidor(cwd);

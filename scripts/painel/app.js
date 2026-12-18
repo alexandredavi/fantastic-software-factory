@@ -40,6 +40,7 @@ const estado = {
   ultimoSeq: 0,
   fonte: null,
   ferramentas: new Map(), // id da chamada → <details> no diálogo, para pendurar o resultado
+  resumos: new Map(), // id da execução do Actions aberta → o resumo lido (sobrevive ao redesenho de 30 s)
   grudado: true, // o diálogo acompanha o fim da conversa
 };
 const $ = (id) => document.getElementById(id);
@@ -243,18 +244,67 @@ function desenharExecucoes(p) {
     el(
       "ul",
       { class: "execucoes" },
-      p.execucoes.map((r) =>
-        el(
-          "li",
-          {},
-          el("span", { class: `execucao-estado x-${r.estado}` }, EXECUCAO[r.estado] ?? r.estado),
-          el("span", { class: "execucao-titulo" }, r.story ? `#${r.story} · ${r.titulo}` : r.titulo),
-          el("span", { class: "suave pequeno" }, [EVENTOS[r.evento] ?? r.evento, dataHora(r.criado)].filter(Boolean).join(" · ")),
-          link(r.url, "Ver no Actions"),
-        ),
-      ),
+      p.execucoes.map((r) => linhaDeExecucao(r, r.nome ?? r.titulo, [EVENTOS[r.evento] ?? r.evento, dataHora(r.criado)].filter(Boolean).join(" · "))),
     ),
   );
+}
+
+// --- Resumo de uma execução do Actions (P3): jobs, passos que rodaram e as anotações do job ---
+
+const MARCA_PASSO = { sucesso: "✓", falha: "✗", rodando: "•", cancelada: "–" };
+
+function resumoDaExecucao(x) {
+  const partes = [];
+  for (const a of x.anotacoes) {
+    partes.push(el("div", { class: `anotacao a-${a.nivel}` }, el("strong", {}, a.nivel === "failure" ? "Erro" : a.nivel === "warning" ? "Aviso" : "Nota", a.titulo ? `: ${a.titulo}` : ""), el("div", { class: "anotacao-texto" }, a.mensagem)));
+  }
+  for (const j of x.jobs) {
+    partes.push(
+      el("p", { class: "pequeno" }, el("strong", {}, j.nome), ` · ${EXECUCAO[j.estado] ?? j.estado}`, j.inicio ? ` · ${hora(j.inicio)}${j.fim ? `–${hora(j.fim)}` : ""}` : ""),
+      el("ol", { class: "passos" }, j.passos.map((p) => el("li", { class: `passo p-${p.estado}` }, el("span", { "aria-hidden": "true", class: "passo-marca" }, MARCA_PASSO[p.estado] ?? "·"), el("span", {}, p.nome), el("span", { class: "sr" }, ` (${EXECUCAO[p.estado] ?? p.estado})`)))),
+    );
+  }
+  if (!partes.length) partes.push(el("p", { class: "suave pequeno" }, "Sem jobs nesta execução."));
+  return partes;
+}
+
+async function lerResumo(id, caixa) {
+  caixa.replaceChildren(el("p", { class: "suave pequeno" }, "Lendo a execução no GitHub…"));
+  try {
+    const r = await fetch(`/api/execucoes/${id}`, { headers: { Accept: "application/json" } });
+    const d = await r.json();
+    if (!d.ok) throw new Error(d.erro ?? `HTTP ${r.status}`);
+    if (!estado.resumos.has(id)) return;
+    estado.resumos.set(id, d.execucao);
+    caixa.replaceChildren(...resumoDaExecucao(d.execucao));
+  } catch (e) {
+    caixa.replaceChildren(el("p", { class: "pequeno" }, `Não consegui ler a execução: ${e.message}`));
+  }
+}
+
+function linhaDeExecucao(r, titulo, meta) {
+  const aberto = estado.resumos.has(r.id);
+  const caixa = el("div", { class: "execucao-resumo", hidden: !aberto });
+  const botao = el("button", { type: "button", class: "botao botao-secundario", "aria-expanded": aberto ? "true" : "false" }, "Resumo");
+  botao.addEventListener("click", () => {
+    if (estado.resumos.has(r.id)) {
+      estado.resumos.delete(r.id);
+      caixa.hidden = true;
+      botao.setAttribute("aria-expanded", "false");
+      return;
+    }
+    estado.resumos.set(r.id, null);
+    caixa.hidden = false;
+    botao.setAttribute("aria-expanded", "true");
+    lerResumo(r.id, caixa);
+  });
+  if (aberto) {
+    const lido = estado.resumos.get(r.id);
+    // Rodando: lê de novo a cada redesenho; terminada, o resumo guardado basta.
+    if (lido && lido.estado !== "rodando" && r.estado !== "rodando") caixa.append(...resumoDaExecucao(lido));
+    else lerResumo(r.id, caixa);
+  }
+  return el("li", {}, el("span", { class: `execucao-estado x-${r.estado}` }, EXECUCAO[r.estado] ?? r.estado), el("span", { class: "execucao-titulo" }, titulo), el("span", { class: "suave pequeno" }, meta), r.id ? botao : null, link(r.url, "Ver no Actions"), r.id ? caixa : null);
 }
 
 // --- Aguardando você ---
@@ -341,7 +391,7 @@ function desenharDetalhe(p) {
   const execucoes = [];
   if (s.local) execucoes.push(el("li", {}, el("span", { class: "execucao-estado x-rodando" }, "Rodando"), el("span", {}, `Nesta máquina · etapa ${s.local.etapa}`), el("span", { class: "suave pequeno" }, s.local.inicio ? `desde ${hora(s.local.inicio)}` : "")));
   for (const r of s.execucoes) {
-    execucoes.push(el("li", {}, el("span", { class: `execucao-estado x-${r.estado}` }, EXECUCAO[r.estado] ?? r.estado), el("span", {}, `Actions · ${EVENTOS[r.evento] ?? r.evento}`), el("span", { class: "suave pequeno" }, dataHora(r.criado)), link(r.url, "Ver no Actions")));
+    execucoes.push(linhaDeExecucao(r, `Actions · ${r.etapa ?? EVENTOS[r.evento] ?? r.evento}`, dataHora(r.criado)));
   }
   blocos.push(
     el(
@@ -350,7 +400,7 @@ function desenharDetalhe(p) {
       el("h3", { id: "t-exec-story" }, "Execuções do Mr. Whiz ", el("span", { class: "suave" }, "(só leitura)")),
       execucoes.length
         ? el("ul", { class: "execucoes" }, execucoes)
-        : el("p", { class: "suave pequeno" }, "Nenhuma ligada a esta story. Execuções por disparo manual ou pedido /whiz aparecem só na lista geral."),
+        : el("p", { class: "suave pequeno" }, "Nenhuma ligada a esta story. Com o Mr. Whiz anterior à v13, as execuções por disparo manual ou pedido /whiz aparecem só na lista geral."),
     ),
   );
   return blocos;
@@ -411,8 +461,11 @@ function blocoDeSessoes({ acoes, alvoBase, ligadas, textoLivre = null }) {
   }
   const podeAbrir = s?.disponivel && s.motor?.instalado;
   for (const a of acoes) {
-    const ja = a.acao !== "pedido" && ligadas.find((x) => x.alvo?.acao === a.acao || x.alvo?.tipo === "fundacao");
-    if (ja) continue; // uma sessão por story e etapa: a que já existe aparece na lista acima
+    // Uma sessão por story e etapa: a que já existe aparece na lista acima. O Mr. Whiz roda de novo em outro estágio
+    // (a spec, depois o dev), então só some enquanto uma execução dele está viva.
+    const ja = a.acao === "whiz" ? ligadas.some((x) => x.alvo?.acao === "whiz" && x.viva)
+      : a.acao !== "pedido" && ligadas.some((x) => x.alvo?.acao === a.acao || x.alvo?.tipo === "fundacao");
+    if (ja) continue;
     if (a.precisaTexto || textoLivre) {
       const id = `t-${alvoBase.tipo}-${alvoBase.story ?? alvoBase.chave}-${a.acao}`;
       const campo = el("textarea", { id, rows: 3, maxlength: 6000, placeholder: a.precisaTexto ? "O que mudar, nas suas palavras" : textoLivre });
@@ -528,12 +581,16 @@ function textoDoClaude(texto) {
   return md ? el("div", { class: "ev-texto md" }, ...md.arvore(texto).map(noDaArvore)) : el("div", { class: "ev-texto" }, texto);
 }
 
+const ehAgente = (nome) => nome === "Agent" || nome === "Task";
+
 function linhaDeFerramenta(ev) {
   const situacao = el("span", { class: "ferr-estado" }, "em andamento");
+  // Um subagente (o Mr. Whiz local roda cada etapa num) mostra quantas ferramentas já chamou, e elas ficam dentro.
+  const passos = ehAgente(ev.nome) ? el("span", { class: "pequeno suave ferr-passos" }, "") : null;
   const detalhe = el(
     "details",
-    { class: "ferr" },
-    el("summary", {}, el("span", { class: "mono ferr-nome" }, ev.nome), ev.resumo ? el("span", { class: "mono suave ferr-resumo" }, ev.resumo) : null, situacao),
+    { class: ehAgente(ev.nome) ? "ferr ferr-agente" : "ferr" },
+    el("summary", {}, el("span", { class: "mono ferr-nome" }, ehAgente(ev.nome) ? "Subagente" : ev.nome), ev.resumo ? el("span", { class: "mono suave ferr-resumo" }, ev.resumo) : null, passos, situacao),
     ev.entrada ? el("div", { class: "ferr-bloco" }, el("span", { class: "ev-quem" }, "Entrada"), el("pre", {}, ev.entrada)) : null,
   );
   if (ev.id) estado.ferramentas.set(ev.id, detalhe);
@@ -580,12 +637,29 @@ function irParaOFim() {
   $("sessao-descer").hidden = true;
 }
 
+// O lugar do evento: a conversa, ou a lista de dentro do subagente que o produziu.
+function destinoDo(ev) {
+  const pai = ev.pai ? estado.ferramentas.get(ev.pai) : null;
+  if (!pai) return $("sessao-eventos");
+  let lista = pai.querySelector(":scope > ol.sub");
+  if (!lista) {
+    lista = el("ol", { class: "sub" });
+    pai.append(lista);
+  }
+  if (ev.tipo === "ferramenta") {
+    const n = lista.querySelectorAll(":scope > .ev-ferramenta").length + 1;
+    const passos = pai.querySelector(":scope > summary .ferr-passos");
+    if (passos) passos.textContent = `${n} ${n === 1 ? "ferramenta" : "ferramentas"}`;
+  }
+  return lista;
+}
+
 function adicionarEvento(ev) {
   if (ev.tipo === "resultado") penduraResultado(ev);
   else {
     const linha = linhaDeEvento(ev);
     if (!linha) return;
-    $("sessao-eventos").append(linha);
+    destinoDo(ev).append(linha);
   }
   // Quem rolou para cima para ler não é puxado de volta: ganha o botão de novas mensagens.
   if (estado.grudado) irParaOFim();
@@ -617,7 +691,7 @@ function desenharPendente(x) {
     sempre?.addEventListener("click", () => responder({ permitir: true, sempre: true }, botoes));
     negar.addEventListener("click", () => responder({ permitir: false, motivo: motivo.value }, botoes));
     caixa.append(
-      el("strong", {}, `Permissão: ${p.ferramenta}`),
+      el("strong", {}, `Permissão: ${p.ferramenta}${p.subagente ? " (num subagente)" : ""}`),
       p.resumo ? el("code", { class: "pendente-resumo" }, p.resumo) : null,
       p.motivo ? el("span", { class: "pequeno suave" }, p.motivo) : null,
       el("div", { class: "sessao-acoes" }, ...botoes, motivo),

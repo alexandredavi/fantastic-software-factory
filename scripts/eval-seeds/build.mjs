@@ -6,11 +6,29 @@
 
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { COMPONENTES_DE_ESTADO } from "../setup.mjs";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 const ROOT = join(HERE, "../..");
-const app = readFileSync(join(HERE, "app.sh"), "utf8").replace(/^#!.*\n/, "").replace(/^set -euo pipefail\n/m, "");
+const TEMPLATES = join(ROOT, "templates");
+
+// O que o /fsf:setup grava a partir dos templates e as skills seguintes leem: docs/arquitetura.md (camadas,
+// componentes e padrões) e os componentes de estado (0.14.0). Copiado dos templates para a semente não
+// envelhecer: sem eles, o /fsf:prototipo trata o produto como antigo e o /fsf:spec escreve a arquitetura do zero.
+const DO_SETUP = [
+  ["arquitetura.md", "docs/arquitetura.md"],
+  ...COMPONENTES_DE_ESTADO.map(([from, to]) => [join("app", from), to]),
+];
+const setupFiles = DO_SETUP.map(([from, to]) => {
+  const body = readFileSync(join(TEMPLATES, from), "utf8").replace(/\r\n/g, "\n");
+  if (/^FSF_TEMPLATE$/m.test(body)) throw new Error(`templates/${from} tem uma linha FSF_TEMPLATE, o delimitador do heredoc.`);
+  return `mkdir -p ${dirname(to)}\ncat > ${to} <<'FSF_TEMPLATE'\n${body.endsWith("\n") ? body : `${body}\n`}FSF_TEMPLATE\n`;
+}).join("");
+
+const app = `${readFileSync(join(HERE, "app.sh"), "utf8").replace(/^#!.*\n/, "").replace(/^set -euo pipefail\n/m, "").trimEnd()}
+# Do /fsf:setup (gerado de templates/ por build.mjs):
+${setupFiles}`;
 
 const SPEC_10 = readFileSync(join(HERE, "spec-10.md"), "utf8");
 const DS_README = readFileSync(join(HERE, "design-readme.md"), "utf8");

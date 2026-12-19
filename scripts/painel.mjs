@@ -43,6 +43,7 @@ export const ESTATICOS = {
   "/": ["index.html", "text/html; charset=utf-8"],
   "/app.js": ["app.js", "text/javascript; charset=utf-8"],
   "/markdown.js": ["markdown.js", "text/javascript; charset=utf-8"],
+  "/sessao.js": ["sessao.js", "text/javascript; charset=utf-8"],
   "/painel.css": ["painel.css", "text/css; charset=utf-8"],
 };
 

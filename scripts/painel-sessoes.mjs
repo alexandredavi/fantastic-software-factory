@@ -157,10 +157,33 @@ class Fila {
 
 const mensagemDoUsuario = (texto) => ({ type: "user", message: { role: "user", content: texto }, parent_tool_use_id: null });
 
+const escaparRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * Os caminhos absolutos que se repetem em quase toda chamada, encurtados para o resumo: a pasta do produto some (o
+ * caminho fica relativo a ela) e a raiz do plugin vira "<plugin>/". Aceita / e \ e ignora maiúsculas (Windows). No
+ * celular, "node C:/…/worktrees/x/scripts/sync.mjs ." ocupava quatro linhas por chamada. raizes: { cwd, plugin }.
+ */
+export function encurtarCaminhos(texto, raizes = {}) {
+  let s = String(texto ?? "");
+  for (const [raiz, por] of [
+    [raizes?.plugin, "<plugin>/"],
+    [raizes?.cwd, ""],
+  ]) {
+    const caminho = String(raiz ?? "");
+    const partes = caminho.split(/[\\/]+/).filter(Boolean);
+    if (partes.length < 2) continue;
+    // Começa numa fronteira (não no meio de outro caminho) e precisa de um separador depois da pasta.
+    const inicio = /^[\\/]/.test(caminho) ? "[\\\\/]+" : "";
+    s = s.replace(new RegExp(`(?<![\\w.\\\\/-])${inicio}${partes.map(escaparRegex).join("[\\\\/]+")}[\\\\/]+`, "gi"), por);
+  }
+  return s;
+}
+
 // O resumo de uma chamada de ferramenta para a página: só texto curto, nunca o input inteiro.
-export function resumoDaFerramenta(nome, input = {}) {
+export function resumoDaFerramenta(nome, input = {}, raizes = null) {
   const corte = (v, n = 160) => {
-    const s = String(v ?? "").replace(/\s+/g, " ").trim();
+    const s = encurtarCaminhos(v, raizes ?? {}).replace(/\s+/g, " ").trim();
     return s.length > n ? `${s.slice(0, n - 1)}…` : s;
   };
   switch (nome) {
@@ -181,6 +204,13 @@ export function resumoDaFerramenta(nome, input = {}) {
       return corte(input.query);
     case "Skill":
       return corte(input.skill ?? input.command);
+    case "ToolSearch":
+      return corte(input.query);
+    case "AskUserQuestion": {
+      const qs = Array.isArray(input.questions) ? input.questions : [];
+      const primeira = qs[0]?.header || qs[0]?.question || "";
+      return corte(`${qs.length} ${qs.length === 1 ? "pergunta" : "perguntas"}${primeira ? `: ${primeira}` : ""}`);
+    }
     case "Agent":
     case "Task":
       return corte(input.description);
@@ -254,15 +284,25 @@ function textoBrutoDoResultado(conteudo) {
 // Ao vivo, as mensagens "user" do SDK só trazem resultados de ferramenta: o texto da
 // pessoa já virou evento quando ela enviou (textoDaPessoa: false). pai: o id da chamada
 // do Agent quando a mensagem é de um subagente; a página aninha os eventos dentro dela.
-export function eventosDaMensagem(tipo, message, { textoDaPessoa = true, pai = null } = {}) {
+// No .jsonl (o histórico de uma sessão parada), o comando que abriu a sessão fica com as marcas do Claude Code
+// (<command-message>, <command-name>, <command-args>). A página mostra o que a pessoa escreveu: o comando e os argumentos.
+export function textoDoComando(texto) {
+  const s = String(texto ?? "");
+  const nome = /<command-name>([\s\S]*?)<\/command-name>/.exec(s);
+  if (!nome) return s;
+  const args = /<command-args>([\s\S]*?)<\/command-args>/.exec(s);
+  return [nome[1].trim(), args?.[1].trim()].filter(Boolean).join(" ");
+}
+
+export function eventosDaMensagem(tipo, message, { textoDaPessoa = true, pai = null, raizes = null } = {}) {
   const blocos = typeof message?.content === "string" ? [{ type: "text", text: message.content }] : Array.isArray(message?.content) ? message.content : [];
   const eventos = [];
   for (const b of blocos) {
     if (b?.type === "text" && String(b.text ?? "").trim()) {
       if (tipo === "assistant") eventos.push({ tipo: "claude", texto: String(b.text) });
-      else if (textoDaPessoa) eventos.push({ tipo: "voce", texto: String(b.text) });
+      else if (textoDaPessoa) eventos.push({ tipo: "voce", texto: textoDoComando(b.text) });
     } else if (b?.type === "tool_use" && tipo === "assistant") {
-      eventos.push({ tipo: "ferramenta", id: String(b.id ?? ""), nome: String(b.name ?? ""), resumo: resumoDaFerramenta(b.name, b.input), entrada: entradaDaFerramenta(b.name, b.input) });
+      eventos.push({ tipo: "ferramenta", id: String(b.id ?? ""), nome: String(b.name ?? ""), resumo: resumoDaFerramenta(b.name, b.input, raizes), entrada: entradaDaFerramenta(b.name, b.input) });
     } else if (b?.type === "tool_result" && tipo === "user") {
       // O relatório final de um subagente vai limpo da moldura, inteiro (até LIMITE_RELATORIO), para a página mostrar.
       const relatorio = relatorioDoSubagente(textoBrutoDoResultado(b.content));
@@ -299,8 +339,10 @@ export function etapaDaSessao({ comando = "", chave = "", alvo = null } = {}) {
 // --- Uma sessão viva (um query() do SDK) ---
 
 class SessaoViva {
-  constructor({ id, sdk, opcoes, aoEvento, aoFim, aoId, aoCusto, aoLimite, totalAnterior = 0, eventosIniciais = [] }) {
+  constructor({ id, sdk, opcoes, aoEvento, aoFim, aoId, aoCusto, aoLimite, totalAnterior = 0, eventosIniciais = [], raizes = null }) {
     this.id = id;
+    // A pasta do produto e a raiz do plugin, para encurtar os caminhos nos resumos das chamadas.
+    this.raizes = raizes;
     // O total_cost_usd do resultado é acumulado (por query(), e a retomada continua do total salvo): o custo do turno é
     // a diferença para o último total visto. Total menor que o anterior = a contagem recomeçou (retomada sem o total
     // salvo, ou /clear): o turno custou o total inteiro.
@@ -367,12 +409,12 @@ class SessaoViva {
     // Mensagens de subagente (parent_tool_use_id) entram com o pai, para a página mostrar dentro da chamada do Agent.
     const pai = m?.parent_tool_use_id ?? null;
     if (m?.type === "assistant") {
-      for (const e of eventosDaMensagem("assistant", m.message, { pai })) this.#emitir(e);
+      for (const e of eventosDaMensagem("assistant", m.message, { pai, raizes: this.raizes })) this.#emitir(e);
       if (m.error && !pai) this.#emitir({ tipo: "erro", texto: `Erro do modelo: ${m.error}` });
       return;
     }
     if (m?.type === "user") {
-      for (const e of eventosDaMensagem("user", m.message, { textoDaPessoa: false, pai })) this.#emitir(e);
+      for (const e of eventosDaMensagem("user", m.message, { textoDaPessoa: false, pai, raizes: this.raizes })) this.#emitir(e);
       return;
     }
     if (m?.type === "rate_limit_event" && m.rate_limit_info) {
@@ -415,7 +457,7 @@ class SessaoViva {
         id: randomUUID(),
         tipo: pergunta ? "pergunta" : "permissao",
         ferramenta,
-        resumo: pergunta ? "" : resumoDaFerramenta(ferramenta, input),
+        resumo: pergunta ? "" : resumoDaFerramenta(ferramenta, input, this.raizes),
         motivo: decisionReason ? String(decisionReason).slice(0, 300) : null,
         podeSempre: Array.isArray(suggestions) && suggestions.length > 0,
         // O pedido veio de dentro de um subagente (o Mr. Whiz local roda cada etapa num).
@@ -644,6 +686,10 @@ export class Sessoes {
     };
   }
 
+  #raizes() {
+    return { cwd: this.cwd, plugin: this.pluginRoot };
+  }
+
   #iniciar(sdk, id, extra, titulo, eventosIniciais = []) {
     this.terminadas.delete(id);
     const vinculo = this.vinculos()[id] ?? {};
@@ -651,6 +697,7 @@ export class Sessoes {
       id,
       sdk,
       eventosIniciais,
+      raizes: this.#raizes(),
       totalAnterior: this.consumo?.ultimoTotal(id) ?? 0,
       aoCusto: (s, custo, total) => {
         try {
@@ -744,7 +791,7 @@ export class Sessoes {
     let seq = 0;
     return msgs
       .filter((m) => !m.parent_tool_use_id && (m.type === "user" || m.type === "assistant"))
-      .flatMap((m) => eventosDaMensagem(m.type, m.message))
+      .flatMap((m) => eventosDaMensagem(m.type, m.message, { raizes: this.#raizes() }))
       .flatMap((e) => (e.tipo === "ferramenta" && filhos.has(e.id) ? [e, ...filhos.get(e.id)] : [e]))
       .slice(-LIMITE_EVENTOS)
       .map((e) => ({ seq: ++seq, historico: true, ...e }));
@@ -764,7 +811,7 @@ export class Sessoes {
           if (!m.parent_tool_use_id || (m.type !== "user" && m.type !== "assistant")) continue;
           const pai = String(m.parent_tool_use_id);
           if (!filhos.has(pai)) filhos.set(pai, []);
-          filhos.get(pai).push(...eventosDaMensagem(m.type, m.message, { pai }));
+          filhos.get(pai).push(...eventosDaMensagem(m.type, m.message, { pai, raizes: this.#raizes() }));
         }
       }
     } catch {

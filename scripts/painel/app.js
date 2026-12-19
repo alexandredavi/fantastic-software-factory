@@ -39,6 +39,8 @@ const estado = {
   sessoes: null, // { disponivel, motor, token, sessoes }
   aberta: null, // id da sessão no diálogo
   ultimoSeq: 0,
+  carregando: null, // id da sessão cujo histórico está sendo lido: o que chega pelo fluxo espera na fila
+  fila: [],
   fonte: null,
   ferramentas: new Map(), // id da chamada → <details> no diálogo, para pendurar o resultado
   resumos: new Map(), // id da execução do Actions aberta → o resumo lido (sobrevive ao redesenho de 30 s)
@@ -690,10 +692,8 @@ function ouvirEventos() {
       if (x) x.pendente = ev.pendente;
     }
     if (id === estado.aberta) {
-      if (ev.seq > estado.ultimoSeq) {
-        estado.ultimoSeq = ev.seq;
-        adicionarEvento(ev);
-      }
+      if (estado.carregando === id) estado.fila.push(ev);
+      else mostrarEventos([ev]);
       desenharCabecaDoDialogo();
     }
   });
@@ -855,6 +855,10 @@ function adicionarEvento(ev) {
 function desenharPendente(x) {
   const caixa = $("sessao-pendente");
   const p = x?.pendente;
+  // O mesmo pedido já está na caixa: não redesenha, para não apagar o que a pessoa marcou ou escreveu.
+  const chave = globalThis.FsfSessao.chaveDoPendente(x?.id, p);
+  if (caixa.dataset.pedido === chave) return;
+  caixa.dataset.pedido = chave;
   caixa.replaceChildren();
   caixa.hidden = !p;
   if (!p) return;
@@ -876,11 +880,14 @@ function desenharPendente(x) {
     permitir.addEventListener("click", () => responder({ permitir: true }, botoes));
     sempre?.addEventListener("click", () => responder({ permitir: true, sempre: true }, botoes));
     negar.addEventListener("click", () => responder({ permitir: false, motivo: motivo.value }, botoes));
+    // append() escreveria "null" para o que falta (sem resumo, sem motivo): só entram os nós que existem.
     caixa.append(
-      el("strong", {}, `Permissão: ${p.ferramenta}${p.subagente ? " (num subagente)" : ""}`),
-      p.resumo ? el("code", { class: "pendente-resumo" }, p.resumo) : null,
-      p.motivo ? el("span", { class: "pequeno suave" }, p.motivo) : null,
-      el("div", { class: "sessao-acoes" }, ...botoes, motivo),
+      ...[
+        el("strong", {}, `Permissão: ${p.ferramenta}${p.subagente ? " (num subagente)" : ""}`),
+        p.resumo ? el("code", { class: "pendente-resumo" }, p.resumo) : null,
+        p.motivo ? el("span", { class: "pequeno suave" }, p.motivo) : null,
+        el("div", { class: "sessao-acoes" }, ...botoes, motivo),
+      ].filter(Boolean),
     );
     return;
   }
@@ -915,6 +922,9 @@ function desenharCabecaDoDialogo() {
   if (!x) return;
   $("sessao-titulo").textContent = x.titulo;
   $("sessao-comando").textContent = x.comando;
+  // O comando com a ideia ou o pedido pode ser longo: o cabeçalho mostra uma linha, e o texto inteiro fica no título
+  // (e na primeira mensagem da conversa).
+  $("sessao-comando").title = x.comando;
   const modo = (estado.sessoes?.modos ?? []).find((m) => m.id === estado.sessoes?.modo);
   $("sessao-modo").textContent = modo ? ` · Permissões: ${modo.rotulo}` : "";
   const tag = $("sessao-estado");
@@ -924,9 +934,19 @@ function desenharCabecaDoDialogo() {
   desenharPendente(x);
 }
 
+// Mostra, em ordem e sem repetir, os eventos com numeração acima do último na tela.
+function mostrarEventos(...listas) {
+  for (const ev of globalThis.FsfSessao.eventosNovos(estado.ultimoSeq, ...listas)) {
+    estado.ultimoSeq = ev.seq;
+    adicionarEvento(ev);
+  }
+}
+
 async function abrirDialogo(id) {
   estado.aberta = id;
   estado.ultimoSeq = 0;
+  estado.carregando = id;
+  estado.fila = [];
   estado.ferramentas = new Map();
   estado.grudado = true;
   $("sessao-descer").hidden = true;
@@ -941,18 +961,19 @@ async function abrirDialogo(id) {
     const x = (estado.sessoes?.sessoes ?? []).find((y) => y.id === id);
     if (x) Object.assign(x, dados.sessao);
     else estado.sessoes?.sessoes.push(dados.sessao);
-    // Os que chegaram pelo fluxo enquanto a leitura corria já estão na tela: a numeração evita repetir.
-    for (const ev of dados.eventos) {
-      if (ev.seq > estado.ultimoSeq) {
-        estado.ultimoSeq = ev.seq;
-        adicionarEvento(ev);
-      }
-    }
+    // Os que chegaram pelo fluxo enquanto a leitura corria esperaram na fila: entram junto, na ordem, sem repetir.
+    mostrarEventos(dados.eventos, estado.fila);
     if (!dados.sessao.viva && dados.eventos.length) adicionarEvento({ tipo: "decisao", texto: "Sessão parada. Escreva abaixo para continuar de onde parou." });
     desenharCabecaDoDialogo();
     irParaOFim();
   } catch (e) {
     adicionarEvento({ tipo: "erro", texto: `Não consegui ler a sessão: ${e.message}` });
+  } finally {
+    if (estado.carregando === id) {
+      mostrarEventos(estado.fila);
+      estado.carregando = null;
+      estado.fila = [];
+    }
   }
   $("sessao-texto").focus();
 }
@@ -968,6 +989,8 @@ function ligarDialogo() {
   $("sessao-descer").addEventListener("click", irParaOFim);
   d.addEventListener("close", () => {
     estado.aberta = null;
+    estado.carregando = null;
+    estado.fila = [];
   });
   $("sessao-interromper").addEventListener("click", async () => {
     if (!estado.aberta) return;

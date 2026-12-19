@@ -144,14 +144,21 @@ button.celula { font: inherit; cursor: pointer; }
 .sessao-novo { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
 .sessao-novo textarea, .sessao-form textarea { width: 100%; font: inherit; padding: 8px 10px; border: 1px solid var(--borda); border-radius: 6px; resize: vertical; background: var(--superficie); color: var(--tinta); }
 
-.sessao { width: min(820px, calc(100vw - 32px)); max-height: calc(100vh - 48px); padding: 0; border: 1px solid var(--borda); border-radius: 10px; background: var(--fundo); color: var(--tinta); display: none; }
+/* Altura fixa: o diálogo não cresce e recentraliza a cada evento, e só a conversa (e a caixa do pedido) rolam, nunca
+   o diálogo inteiro, para o formulário de resposta ficar sempre à vista. */
+.sessao { width: min(820px, calc(100vw - 32px)); max-width: none; height: min(900px, calc(100vh - 48px)); max-height: none; padding: 0; overflow: hidden; border: 1px solid var(--borda); border-radius: 10px; background: var(--fundo); color: var(--tinta); display: none; }
 .sessao[open] { display: flex; flex-direction: column; }
 .sessao::backdrop { background: rgba(28, 28, 26, 0.45); }
-.sessao-cabeca { display: flex; align-items: center; gap: 12px; padding: 14px 18px; border-bottom: 1px solid var(--borda); background: var(--superficie); }
-.sessao-cabeca > div { flex: 1 1 auto; min-width: 0; }
-.sessao-cabeca h2 { margin: 2px 0 0; font-size: 16px; }
-.sessao-corpo { position: relative; flex: 1 1 auto; min-height: 200px; display: flex; }
-.sessao-eventos { list-style: none; margin: 0; padding: 14px 18px; overflow-y: auto; flex: 1 1 auto; display: flex; flex-direction: column; gap: 10px; }
+.sessao-cabeca { flex: none; display: flex; align-items: center; gap: 12px; padding: 14px 18px; border-bottom: 1px solid var(--borda); background: var(--superficie); }
+.sessao-titulos { flex: 1 1 0; min-width: 0; }
+.sessao-cabeca > .tag, .sessao-cabeca > .botao { flex: none; white-space: nowrap; }
+/* O comando pode trazer a ideia ou o pedido inteiro: uma linha, com o texto completo no título (title). */
+.sessao-linha { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.sessao-comando { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sessao-modo { flex: none; white-space: nowrap; }
+.sessao-cabeca h2 { margin: 2px 0 0; font-size: 16px; overflow-wrap: anywhere; }
+.sessao-corpo { position: relative; flex: 1 1 0; min-height: 160px; display: flex; }
+.sessao-eventos { list-style: none; margin: 0; padding: 14px 18px; overflow-y: auto; overscroll-behavior: contain; flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
 .descer { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15); }
 .ev { display: flex; flex-direction: column; gap: 2px; }
 .ev-quem { font-size: 12px; font-weight: 600; color: var(--suave); }
@@ -160,7 +167,9 @@ button.celula { font: inherit; cursor: pointer; }
 .ev-ferramenta { padding-left: 12px; border-left: 2px solid var(--borda); color: var(--tinta-2); }
 .ferr summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; cursor: pointer; list-style-position: outside; }
 .ferr-nome { font-weight: 600; }
-.ferr-resumo { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+/* Até duas linhas no resumo; o comando inteiro aparece na Entrada, ao abrir. */
+.ferr-resumo { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+.ferr[open] > summary .ferr-resumo { display: block; -webkit-line-clamp: none; line-clamp: none; }
 .ferr-estado { font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 4px; background: var(--borda); color: var(--tinta-2); }
 .ferr-estado.ferr-ok { background: var(--ok-fundo); color: var(--ok-tinta); border: 1px solid var(--ok-borda); }
 .ferr-estado.ferr-erro { background: var(--atencao); color: #fff; }
@@ -178,21 +187,30 @@ button.celula { font: inherit; cursor: pointer; }
 .md pre code { padding: 0; background: none; font-size: inherit; }
 .md hr { border: 0; border-top: 1px solid var(--borda); margin: 10px 0; }
 .md a { color: var(--whiz); }
-.md-tabela { overflow-x: auto; }
-.md table { border-collapse: collapse; font-size: 13px; }
-.md th, .md td { border: 1px solid var(--borda); padding: 4px 8px; text-align: left; vertical-align: top; }
+/* Tabela larga rola de lado dentro da mensagem. As palavras não quebram no meio (o overflow-wrap: anywhere da mensagem
+   deixava cada coluna com uma letra por linha no celular e a tabela nunca rolava); só links e código, que não têm onde
+   quebrar, quebram em qualquer ponto. */
+.md-tabela { overflow-x: auto; overscroll-behavior-x: contain; }
+.md table { border-collapse: collapse; font-size: 13px; overflow-wrap: normal; word-break: normal; }
+.md th, .md td { border: 1px solid var(--borda); padding: 4px 8px; text-align: left; vertical-align: top; min-width: 4.5em; }
+.md td a, .md td code, .md th a, .md th code { overflow-wrap: anywhere; }
+.md td:has(> a) { min-width: 14em; }
 .md th { background: var(--fundo); }
 .ev-nota { font-size: 12px; color: var(--suave); font-style: italic; }
 .ev-erro { padding: 8px 12px; border-radius: 8px; background: #1c1c1a; color: #fff; }
-.sessao-pendente { display: flex; flex-direction: column; gap: 8px; padding: 12px 18px; background: var(--atencao-fundo); border-top: 1px solid #f6c9a8; }
+/* Perguntas com muitas opções rolam dentro da caixa (até pouco mais da metade do diálogo), com o botão de enviar
+   preso embaixo; a conversa continua com o seu espaço. */
+.sessao-pendente { flex: 0 1 auto; min-height: 0; max-height: 55%; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 8px; padding: 12px 18px; background: var(--atencao-fundo); border-top: 1px solid #f6c9a8; }
+.sessao-pendente > * { flex: none; }
+.perguntas > .sessao-acoes { position: sticky; bottom: 0; margin: 0 -18px -12px; padding: 8px 18px 12px; background: var(--atencao-fundo); border-top: 1px solid #f6c9a8; }
 .pendente-resumo { padding: 4px 8px; border-radius: 4px; background: var(--superficie); overflow-wrap: anywhere; }
 .perguntas { display: flex; flex-direction: column; gap: 10px; }
 .perguntas fieldset { margin: 0; padding: 8px 10px; border: 1px solid var(--borda); border-radius: 6px; background: var(--superficie); display: flex; flex-direction: column; gap: 6px; }
 .perguntas legend { font-weight: 600; padding: 0 4px; }
 .opcao { display: flex; gap: 8px; align-items: flex-start; }
 .opcao > span { display: flex; flex-direction: column; }
-.perguntas input[type="text"], .sessao-pendente input[type="text"] { font: inherit; padding: 6px 8px; border: 1px solid var(--borda); border-radius: 6px; min-width: 200px; }
-.sessao-form { display: flex; flex-direction: column; gap: 8px; padding: 12px 18px 16px; border-top: 1px solid var(--borda); background: var(--superficie); }
+.perguntas input[type="text"], .sessao-pendente input[type="text"] { font: inherit; padding: 6px 8px; border: 1px solid var(--borda); border-radius: 6px; min-width: min(200px, 100%); }
+.sessao-form { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 12px 18px 16px; border-top: 1px solid var(--borda); background: var(--superficie); }
 .sessao-acoes { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
 .ferr-agente > summary .ferr-nome { color: var(--whiz); }
 .ferr-passos { white-space: nowrap; }
@@ -238,3 +256,18 @@ ol.sub .ev-quem { font-size: 11px; }
 .consumo thead th { font-size: 12px; font-weight: 600; color: var(--suave); text-transform: uppercase; letter-spacing: 0.05em; }
 .consumo td { font-variant-numeric: tabular-nums; }
 .consumo tbody th { font-weight: 500; }
+
+/* --- Diálogo da sessão no celular: tela cheia, cabeçalho em duas linhas curtas --- */
+@media (max-width: 640px) {
+  .sessao { width: 100%; height: 100%; margin: 0; border: 0; border-radius: 0; }
+  .sessao-cabeca { flex-wrap: wrap; gap: 6px 8px; padding: 10px 12px; }
+  .sessao-titulos { flex: 1 1 100%; }
+  .sessao-cabeca h2 { font-size: 15px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+  #sessao-estado { margin-right: auto; }
+  .sessao-corpo { min-height: 120px; }
+  .sessao-eventos { padding: 10px 12px; }
+  .sessao-pendente { padding: 10px 12px; }
+  .perguntas > .sessao-acoes { margin: 0 -12px -10px; padding: 8px 12px 10px; }
+  .sessao-form { padding: 8px 12px 10px; gap: 6px; }
+  .sessao-form textarea { min-height: 0; height: 3.2em; }
+}

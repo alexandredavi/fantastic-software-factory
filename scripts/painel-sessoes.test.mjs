@@ -14,7 +14,9 @@ import {
   MODOS,
   Sessoes,
   custoDoTurno,
+  encurtarCaminhos,
   etapaDaSessao,
+  textoDoComando,
   relatorioDoSubagente,
   acaoDaFundacao,
   acoesDaStory,
@@ -26,6 +28,7 @@ import {
 } from "./painel-sessoes.mjs";
 import { criarServidor } from "./painel.mjs";
 import "./painel/markdown.js";
+import "./painel/sessao.js";
 
 const PR = (number) => ({ number, url: `https://github.com/acme/ponto/pull/${number}` });
 const storyDoPainel = (numero, stage, extra = {}) => ({ numero, titulo: `Story ${numero}`, stage, pr: null, ...extra });
@@ -535,14 +538,14 @@ test("markdown: vira árvore de dados com tags fixas; link só https e texto nun
 
 test("a interface das sessões só escreve texto e só carrega scripts do próprio painel", () => {
   const pasta = join(import.meta.dirname, "painel");
-  for (const arquivo of ["app.js", "markdown.js"]) {
+  for (const arquivo of ["app.js", "markdown.js", "sessao.js"]) {
     const js = readFileSync(join(pasta, arquivo), "utf8");
     assert.doesNotMatch(js, /innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|new Function|setAttribute\("on/, arquivo);
   }
   const app = readFileSync(join(pasta, "app.js"), "utf8");
   assert.match(app, /"X-FSF-Token"/, "toda escrita leva o token");
   const html = readFileSync(join(pasta, "index.html"), "utf8");
-  assert.deepEqual([...html.matchAll(/<script src="([^"]+)"/g)].map((m) => m[1]), ["/markdown.js", "/app.js"]);
+  assert.deepEqual([...html.matchAll(/<script src="([^"]+)"/g)].map((m) => m[1]), ["/markdown.js", "/sessao.js", "/app.js"]);
 });
 
 // --- Modo de permissão, relatório do subagente e consumo ---
@@ -688,4 +691,81 @@ test("custoDoTurno e etapaDaSessao", () => {
     [{}, "Outra"],
   ];
   for (const [v, etapa] of casos) assert.equal(etapaDaSessao(v), etapa, JSON.stringify(v));
+});
+
+// --- Acompanhar uma sessão no navegador (o que quebrava ao vivo) ---
+
+test("diálogo: o histórico e o que chega pelo fluxo durante a leitura entram juntos, em ordem e sem repetir", () => {
+  const { eventosNovos } = globalThis.FsfSessao;
+  const historico = [1, 2, 3, 4].map((seq) => ({ seq, tipo: "claude", texto: `h${seq}` }));
+  // Chegou o 5 pelo fluxo antes do histórico (o caso que apagava a conversa: o 5 subia a numeração e 1–4 eram descartados).
+  const fila = [{ seq: 5, tipo: "pergunta" }, { seq: 4, tipo: "claude", texto: "h4 repetido" }];
+  assert.deepEqual(eventosNovos(0, historico, fila).map((e) => e.seq), [1, 2, 3, 4, 5]);
+  assert.equal(eventosNovos(0, historico, fila)[3].texto, "h4", "o do histórico vale; a cópia do fluxo não repete");
+  assert.deepEqual(eventosNovos(3, historico, fila).map((e) => e.seq), [4, 5]);
+  assert.deepEqual(eventosNovos(5, historico, fila), []);
+  assert.deepEqual(eventosNovos(0, null, undefined, [{ tipo: "sem seq" }]), []);
+});
+
+test("diálogo: a caixa do pedido só muda quando o pedido muda (marcar respostas não é apagado pela atualização)", () => {
+  const { chaveDoPendente } = globalThis.FsfSessao;
+  const p = { id: "a1", tipo: "pergunta" };
+  assert.equal(chaveDoPendente("s1", p), chaveDoPendente("s1", { ...p, perguntas: [] }), "mesmo pedido, mesma chave");
+  assert.notEqual(chaveDoPendente("s1", p), chaveDoPendente("s1", { id: "a2", tipo: "pergunta" }));
+  assert.notEqual(chaveDoPendente("s1", p), chaveDoPendente("s2", p), "outra sessão no diálogo redesenha");
+  assert.equal(chaveDoPendente("s1", null), "");
+  const app = readFileSync(join(import.meta.dirname, "painel", "app.js"), "utf8");
+  assert.match(app, /if \(caixa\.dataset\.pedido === chave\) return;/);
+  assert.match(app, /if \(estado\.carregando === id\) estado\.fila\.push\(ev\)/);
+  // Element.append(null) escreve o texto "null" (a caixa de permissão sem motivo mostrava "null"): só os nós que existem.
+  assert.match(app, /p\.motivo \? el\("span"[^\n]*\n[^\n]*\n\s*\]\.filter\(Boolean\),/);
+});
+
+test("encurtarCaminhos: a pasta do produto some e a raiz do plugin vira <plugin>/, com / ou \\ e sem caixa", () => {
+  const raizes = { cwd: "C:\\Users\\ana\\oficina", plugin: "C:/Users/ana/.claude/plugins/cache/fsf/fsf/0.18.0" };
+  assert.equal(encurtarCaminhos("node C:/Users/ana/.claude/plugins/cache/fsf/fsf/0.18.0/scripts/status.mjs .", raizes), "node <plugin>/scripts/status.mjs .");
+  assert.equal(encurtarCaminhos("c:\\users\\ANA\\oficina\\docs\\product\\discovery.md", raizes), "docs\\product\\discovery.md");
+  assert.equal(encurtarCaminhos("C:/Users/ana/oficina2/x.md e C:/Users/ana/oficina", raizes), "C:/Users/ana/oficina2/x.md e C:/Users/ana/oficina", "só com separador depois, e só a pasta exata");
+  assert.equal(encurtarCaminhos("/home/ana/oficina/app/page.tsx", { cwd: "/home/ana/oficina/" }), "app/page.tsx");
+  assert.equal(encurtarCaminhos("cat /srv/home/ana/oficina/x", { cwd: "/home/ana/oficina" }), "cat /srv/home/ana/oficina/x", "não corta no meio de outro caminho");
+  assert.equal(encurtarCaminhos("C:/a/b.txt", { cwd: "C:" }), "C:/a/b.txt", "raiz curta demais não troca nada");
+  assert.equal(encurtarCaminhos("x", {}), "x");
+  assert.equal(resumoDaFerramenta("Read", { file_path: "C:/Users/ana/oficina/.fsf/capturas/rodada-2/nao-faturavel.celular.png" }, raizes), ".fsf/capturas/rodada-2/nao-faturavel.celular.png");
+  assert.equal(resumoDaFerramenta("Read", { file_path: "C:/Users/ana/oficina/a.md" }), "C:/Users/ana/oficina/a.md", "sem raízes, nada muda");
+  assert.equal(resumoDaFerramenta("AskUserQuestion", { questions: [{ header: "Persona", question: "Quem sente a dor?" }, { question: "Quando?" }] }), "2 perguntas: Persona");
+  assert.equal(resumoDaFerramenta("AskUserQuestion", { questions: [{ question: "Qual nome?" }] }), "1 pergunta: Qual nome?");
+  assert.equal(resumoDaFerramenta("ToolSearch", { query: "select:WebSearch" }), "select:WebSearch");
+});
+
+test("sessão: os resumos ao vivo, os do pedido de permissão e os do histórico saem com os caminhos encurtados", async () => {
+  const cwd = produto();
+  const plugin = join(tmpdir(), "fsf-plugin-raiz");
+  const arquivo = join(cwd, "docs", "product", "discovery.md");
+  async function* roteiro(_texto, options, sessao, decisoes) {
+    yield { type: "assistant", parent_tool_use_id: null, session_id: sessao, message: { role: "assistant", content: [{ type: "tool_use", id: "b1", name: "Bash", input: { command: `node ${join(plugin, "scripts", "status.mjs")} .` } }] } };
+    decisoes.push(await options.canUseTool("Write", { file_path: arquivo, content: "x" }, { signal: new AbortController().signal }));
+  }
+  const historico = { h1: [{ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: "r1", name: "Read", input: { file_path: arquivo } }] } }] };
+  const sdk = sdkFalso({ roteiro, historico });
+  const sessoes = new Sessoes({ cwd, carregarSdk: async () => sdk, pluginRoot: plugin });
+  const { id } = await sessoes.abrir(PLANO_PROTOTIPO);
+  await esperar(() => sessaoNa(sessoes, id)?.estado === "permissao", "permissão");
+  const sep = join("a", "b").slice(1, 2);
+  assert.equal(sessoes.vivas.get(id).eventos.find((e) => e.tipo === "ferramenta").resumo, `node <plugin>/${join("scripts", "status.mjs")} .`);
+  assert.equal(sessaoNa(sessoes, id).pendente.resumo, ["docs", "product", "discovery.md"].join(sep));
+  sessoes.fecharTudo();
+
+  // O histórico de uma sessão parada (lido do .jsonl) também.
+  writeFileSync(join(cwd, ARQUIVO_SESSOES), JSON.stringify({ versao: 1, sessoes: { h1: { chave: "x", titulo: "t", comando: "/fsf:prd", criada: "2026-12-19T00:00:00Z", atualizada: "2026-12-19T00:00:00Z" } } }));
+  const parada = new Sessoes({ cwd, carregarSdk: async () => sdk, pluginRoot: plugin });
+  const eventos = await parada.eventos("h1");
+  assert.equal(eventos.find((e) => e.tipo === "ferramenta")?.resumo, ["docs", "product", "discovery.md"].join(sep));
+});
+
+test("histórico: o comando que abriu a sessão aparece como a pessoa escreveu, sem as marcas do .jsonl", () => {
+  const bruto = "<command-message>fsf:discovery</command-message>\n<command-name>/fsf:discovery</command-name>\n<command-args>Um app para oficinas.</command-args>";
+  assert.equal(textoDoComando(bruto), "/fsf:discovery Um app para oficinas.");
+  assert.equal(textoDoComando("<command-name>/fsf:status</command-name>\n<command-args></command-args>"), "/fsf:status");
+  assert.equal(textoDoComando("texto comum com <b>tag</b>"), "texto comum com <b>tag</b>");
+  assert.deepEqual(eventosDaMensagem("user", { role: "user", content: bruto }), [{ tipo: "voce", texto: "/fsf:discovery Um app para oficinas." }]);
 });

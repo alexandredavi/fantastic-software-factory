@@ -14,14 +14,19 @@ export const SDK_PACOTE = "@anthropic-ai/claude-agent-sdk";
 // Fixada: o painel conversa com o SDK por tipos que mudam entre versões. Atualizar é uma mudança da fábrica, com teste.
 export const SDK_VERSAO = "0.3.353";
 
-export function pastaDoMotor(env = process.env, plataforma = process.platform) {
-  if (env.FSF_PAINEL_MOTOR) return env.FSF_PAINEL_MOTOR;
+/** A pasta de cache do usuário para a fábrica (<cache>/fsf): o motor e o consumo da semana ficam nela. */
+export function pastaDeCache(env = process.env, plataforma = process.platform) {
   const casa = env.HOME || env.USERPROFILE || homedir();
   const cache =
     plataforma === "win32" ? env.LOCALAPPDATA || join(casa, "AppData", "Local")
     : plataforma === "darwin" ? join(casa, "Library", "Caches")
     : env.XDG_CACHE_HOME || join(casa, ".cache");
-  return join(cache, "fsf", "painel-motor", SDK_VERSAO);
+  return join(cache, "fsf");
+}
+
+export function pastaDoMotor(env = process.env, plataforma = process.platform) {
+  if (env.FSF_PAINEL_MOTOR) return env.FSF_PAINEL_MOTOR;
+  return join(pastaDeCache(env, plataforma), "painel-motor", SDK_VERSAO);
 }
 
 const pastaDoPacote = (pasta) => join(pasta, "node_modules", ...SDK_PACOTE.split("/"));

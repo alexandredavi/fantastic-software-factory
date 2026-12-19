@@ -7,6 +7,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   ESTATICOS,
   ETAPAS,
@@ -286,7 +287,7 @@ test("CLI json: o modelo do painel de um produto com a fixture do gh", () => {
   }));
   const runs = join(dir, "..", `${dir.split(/[\\/]/).pop()}-runs.json`);
   writeFileSync(runs, "[]");
-  const out = execFileSync(process.execPath, [new URL("./painel.mjs", import.meta.url).pathname, "json", dir], {
+  const out = execFileSync(process.execPath, [fileURLToPath(new URL("./painel.mjs", import.meta.url)), "json", dir], {
     env: { ...process.env, FSF_GH_FIXTURE: gh, FSF_RUNS_FIXTURE: runs, FSF_DIARIO: "0" },
     encoding: "utf8",
   });

@@ -6,6 +6,7 @@
 <title>Painel da fábrica</title>
 <link rel="stylesheet" href="/painel.css">
 <script src="/markdown.js" defer></script>
+<script src="/sessao.js" defer></script>
 <script src="/app.js" defer></script>
 </head>
 <body>
@@ -37,8 +38,11 @@
 
   <dialog id="sessao" class="sessao" aria-labelledby="sessao-titulo">
     <header class="sessao-cabeca">
-      <div>
-        <span id="sessao-comando" class="mono suave"></span>
+      <div class="sessao-titulos">
+        <div class="sessao-linha">
+          <span id="sessao-comando" class="mono suave sessao-comando"></span>
+          <span id="sessao-modo" class="pequeno suave sessao-modo"></span>
+        </div>
         <h2 id="sessao-titulo"></h2>
       </div>
       <span id="sessao-estado" class="tag"></span>

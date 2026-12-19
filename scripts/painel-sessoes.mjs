@@ -13,6 +13,19 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 export const ARQUIVO_SESSOES = join(".fsf", "painel", "sessoes.json");
+// A preferência do produto (o modo de permissão das sessões): também fora do git, junto do vínculo das sessões.
+export const ARQUIVO_PREFERENCIAS = join(".fsf", "painel", "preferencias.json");
+
+// Os modos de permissão que a pessoa escolhe no painel (o permissionMode do SDK). O padrão continua "default": cada
+// comando fora do que já está liberado pede permissão no painel. Nos outros modos, o que ainda pedir permissão
+// (o classificador do auto em dúvida, um comando no acceptEdits) aparece no painel do mesmo jeito.
+export const MODO_PADRAO = "default";
+export const MODOS = {
+  default: { rotulo: "Perguntar", descricao: "Cada comando que não está liberado pede a sua permissão aqui." },
+  acceptEdits: { rotulo: "Aceitar edições", descricao: "Cria e edita arquivos sem perguntar; os outros comandos ainda pedem permissão." },
+  auto: { rotulo: "Auto", descricao: "Um classificador aprova ou nega cada comando e só pergunta quando não sabe decidir." },
+};
+export const ehModo = (m) => typeof m === "string" && Object.hasOwn(MODOS, m);
 // O Mr. Whiz local (P3) roda quatro subagentes numa sessão, cada um com dezenas de ferramentas: cabe uma execução.
 export const LIMITE_EVENTOS = 1500;
 export const LIMITE_TEXTO = 6000;
@@ -144,10 +157,33 @@ class Fila {
 
 const mensagemDoUsuario = (texto) => ({ type: "user", message: { role: "user", content: texto }, parent_tool_use_id: null });
 
+const escaparRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * Os caminhos absolutos que se repetem em quase toda chamada, encurtados para o resumo: a pasta do produto some (o
+ * caminho fica relativo a ela) e a raiz do plugin vira "<plugin>/". Aceita / e \ e ignora maiúsculas (Windows). No
+ * celular, "node C:/…/worktrees/x/scripts/sync.mjs ." ocupava quatro linhas por chamada. raizes: { cwd, plugin }.
+ */
+export function encurtarCaminhos(texto, raizes = {}) {
+  let s = String(texto ?? "");
+  for (const [raiz, por] of [
+    [raizes?.plugin, "<plugin>/"],
+    [raizes?.cwd, ""],
+  ]) {
+    const caminho = String(raiz ?? "");
+    const partes = caminho.split(/[\\/]+/).filter(Boolean);
+    if (partes.length < 2) continue;
+    // Começa numa fronteira (não no meio de outro caminho) e precisa de um separador depois da pasta.
+    const inicio = /^[\\/]/.test(caminho) ? "[\\\\/]+" : "";
+    s = s.replace(new RegExp(`(?<![\\w.\\\\/-])${inicio}${partes.map(escaparRegex).join("[\\\\/]+")}[\\\\/]+`, "gi"), por);
+  }
+  return s;
+}
+
 // O resumo de uma chamada de ferramenta para a página: só texto curto, nunca o input inteiro.
-export function resumoDaFerramenta(nome, input = {}) {
+export function resumoDaFerramenta(nome, input = {}, raizes = null) {
   const corte = (v, n = 160) => {
-    const s = String(v ?? "").replace(/\s+/g, " ").trim();
+    const s = encurtarCaminhos(v, raizes ?? {}).replace(/\s+/g, " ").trim();
     return s.length > n ? `${s.slice(0, n - 1)}…` : s;
   };
   switch (nome) {
@@ -168,6 +204,13 @@ export function resumoDaFerramenta(nome, input = {}) {
       return corte(input.query);
     case "Skill":
       return corte(input.skill ?? input.command);
+    case "ToolSearch":
+      return corte(input.query);
+    case "AskUserQuestion": {
+      const qs = Array.isArray(input.questions) ? input.questions : [];
+      const primeira = qs[0]?.header || qs[0]?.question || "";
+      return corte(`${qs.length} ${qs.length === 1 ? "pergunta" : "perguntas"}${primeira ? `: ${primeira}` : ""}`);
+    }
     case "Agent":
     case "Task":
       return corte(input.description);
@@ -205,21 +248,65 @@ export function textoDoResultado(conteudo) {
   );
 }
 
+// O resultado da ferramenta Agent é o relatório final do subagente, embrulhado pelo Claude Code: uma moldura
+// ("[Subagent hand-back] … The report follows:"), o relatório com cada linha recuada em dois espaços e, depois, linhas
+// na coluna zero (agentId, <usage>). Devolve { texto, ferramentas, duracaoMs, tokens } ou null quando não é um relatório.
+export const LIMITE_RELATORIO = 20000;
+export function relatorioDoSubagente(bruto) {
+  const s = String(bruto ?? "").replace(/\r\n?/g, "\n");
+  const inicio = /\[Subagent hand-back\][^\n]*\n/.exec(s);
+  if (!inicio) return null;
+  const linhas = s.slice(inicio.index + inicio[0].length).split("\n");
+  const corpo = [];
+  let i = 0;
+  // O relatório acaba na primeira linha que não está recuada (a moldura recua todas as dele).
+  for (; i < linhas.length && (linhas[i] === "" || linhas[i].startsWith("  ")); i++) corpo.push(linhas[i].slice(2));
+  const resto = linhas.slice(i).join("\n");
+  const num = (re) => {
+    const m = re.exec(resto);
+    return m ? Number(m[1]) : null;
+  };
+  return {
+    texto: cortar(corpo.join("\n").trim(), LIMITE_RELATORIO),
+    ferramentas: num(/tool_uses:\s*(\d+)/),
+    duracaoMs: num(/duration_ms:\s*(\d+)/),
+    tokens: num(/subagent_tokens:\s*(\d+)/),
+  };
+}
+
+function textoBrutoDoResultado(conteudo) {
+  if (typeof conteudo === "string") return conteudo;
+  if (!Array.isArray(conteudo)) return "";
+  return conteudo.map((c) => (c?.type === "text" ? String(c.text ?? "") : "")).join("\n");
+}
+
 // Os blocos de uma mensagem (do SDK ao vivo ou do histórico) viram eventos da página.
 // Ao vivo, as mensagens "user" do SDK só trazem resultados de ferramenta: o texto da
 // pessoa já virou evento quando ela enviou (textoDaPessoa: false). pai: o id da chamada
 // do Agent quando a mensagem é de um subagente; a página aninha os eventos dentro dela.
-export function eventosDaMensagem(tipo, message, { textoDaPessoa = true, pai = null } = {}) {
+// No .jsonl (o histórico de uma sessão parada), o comando que abriu a sessão fica com as marcas do Claude Code
+// (<command-message>, <command-name>, <command-args>). A página mostra o que a pessoa escreveu: o comando e os argumentos.
+export function textoDoComando(texto) {
+  const s = String(texto ?? "");
+  const nome = /<command-name>([\s\S]*?)<\/command-name>/.exec(s);
+  if (!nome) return s;
+  const args = /<command-args>([\s\S]*?)<\/command-args>/.exec(s);
+  return [nome[1].trim(), args?.[1].trim()].filter(Boolean).join(" ");
+}
+
+export function eventosDaMensagem(tipo, message, { textoDaPessoa = true, pai = null, raizes = null } = {}) {
   const blocos = typeof message?.content === "string" ? [{ type: "text", text: message.content }] : Array.isArray(message?.content) ? message.content : [];
   const eventos = [];
   for (const b of blocos) {
     if (b?.type === "text" && String(b.text ?? "").trim()) {
       if (tipo === "assistant") eventos.push({ tipo: "claude", texto: String(b.text) });
-      else if (textoDaPessoa) eventos.push({ tipo: "voce", texto: String(b.text) });
+      else if (textoDaPessoa) eventos.push({ tipo: "voce", texto: textoDoComando(b.text) });
     } else if (b?.type === "tool_use" && tipo === "assistant") {
-      eventos.push({ tipo: "ferramenta", id: String(b.id ?? ""), nome: String(b.name ?? ""), resumo: resumoDaFerramenta(b.name, b.input), entrada: entradaDaFerramenta(b.name, b.input) });
+      eventos.push({ tipo: "ferramenta", id: String(b.id ?? ""), nome: String(b.name ?? ""), resumo: resumoDaFerramenta(b.name, b.input, raizes), entrada: entradaDaFerramenta(b.name, b.input) });
     } else if (b?.type === "tool_result" && tipo === "user") {
-      eventos.push({ tipo: "resultado", id: String(b.tool_use_id ?? ""), erro: b.is_error === true, texto: textoDoResultado(b.content) });
+      // O relatório final de um subagente vai limpo da moldura, inteiro (até LIMITE_RELATORIO), para a página mostrar.
+      const relatorio = relatorioDoSubagente(textoBrutoDoResultado(b.content));
+      eventos.push({ tipo: "resultado", id: String(b.tool_use_id ?? ""), erro: b.is_error === true, texto: relatorio ? relatorio.texto : textoDoResultado(b.content), ...(relatorio ? { relatorio } : {}) });
     }
   }
   if (!pai) return eventos;
@@ -227,11 +314,41 @@ export function eventosDaMensagem(tipo, message, { textoDaPessoa = true, pai = n
   return eventos.filter((e) => e.tipo !== "voce").map((e) => ({ ...e, pai: String(pai) }));
 }
 
+/** O custo de um turno a partir do total acumulado (veja SessaoViva). */
+export function custoDoTurno(anterior, total) {
+  const a = Number(anterior) || 0;
+  return total >= a ? total - a : total;
+}
+
+const ETAPA_DA_FUNDACAO = { discovery: "Discovery", app: "Setup", prd: "PRD", backlog: "Backlog", designSystem: "Design system", deploy: "Deploy" };
+const ETAPA_DO_COMANDO = { prototipo: "Protótipo", spec: "Spec", dev: "Dev", testes: "Testes", review: "Review" };
+
+/**
+ * A etapa de uma sessão do painel, para o consumo da semana. O Mr. Whiz local roda várias etapas numa sessão só (o
+ * SDK dá o custo da sessão, não o de cada subagente): "/fsf:whiz local N" depois do protótipo aprovado é a spec, com a
+ * spec aprovada é dev, testes e review juntos; "... review" é só o review.
+ */
+export function etapaDaSessao({ comando = "", chave = "", alvo = null } = {}) {
+  if (alvo?.tipo === "fundacao") return ETAPA_DA_FUNDACAO[alvo.chave] ?? "Fundação";
+  const whiz = /^\/fsf:whiz local \d+( review)?$/.exec(comando);
+  if (whiz) return whiz[1] ? "Review" : /:design-approved$/.test(chave) ? "Spec" : "Dev, testes e review";
+  const m = /^\/fsf:([a-z-]+)/.exec(comando);
+  return (m && ETAPA_DO_COMANDO[m[1]]) ?? "Outra";
+}
+
 // --- Uma sessão viva (um query() do SDK) ---
 
 class SessaoViva {
-  constructor({ id, sdk, opcoes, aoEvento, aoFim, aoId, eventosIniciais = [] }) {
+  constructor({ id, sdk, opcoes, aoEvento, aoFim, aoId, aoCusto, aoLimite, totalAnterior = 0, eventosIniciais = [], raizes = null }) {
     this.id = id;
+    // A pasta do produto e a raiz do plugin, para encurtar os caminhos nos resumos das chamadas.
+    this.raizes = raizes;
+    // O total_cost_usd do resultado é acumulado (por query(), e a retomada continua do total salvo): o custo do turno é
+    // a diferença para o último total visto. Total menor que o anterior = a contagem recomeçou (retomada sem o total
+    // salvo, ou /clear): o turno custou o total inteiro.
+    this.totalAnterior = Number(totalAnterior) || 0;
+    this.aoCusto = aoCusto;
+    this.aoLimite = aoLimite;
     this.estado = "iniciando";
     this.pendente = null;
     // Retomada: a conversa anterior (do .jsonl) vem na frente, e a numeração continua dela.
@@ -292,17 +409,29 @@ class SessaoViva {
     // Mensagens de subagente (parent_tool_use_id) entram com o pai, para a página mostrar dentro da chamada do Agent.
     const pai = m?.parent_tool_use_id ?? null;
     if (m?.type === "assistant") {
-      for (const e of eventosDaMensagem("assistant", m.message, { pai })) this.#emitir(e);
+      for (const e of eventosDaMensagem("assistant", m.message, { pai, raizes: this.raizes })) this.#emitir(e);
       if (m.error && !pai) this.#emitir({ tipo: "erro", texto: `Erro do modelo: ${m.error}` });
       return;
     }
     if (m?.type === "user") {
-      for (const e of eventosDaMensagem("user", m.message, { textoDaPessoa: false, pai })) this.#emitir(e);
+      for (const e of eventosDaMensagem("user", m.message, { textoDaPessoa: false, pai, raizes: this.raizes })) this.#emitir(e);
+      return;
+    }
+    if (m?.type === "rate_limit_event" && m.rate_limit_info) {
+      this.aoLimite?.(this, m.rate_limit_info);
       return;
     }
     if (m?.type === "result") {
       const ok = m.subtype === "success" && !m.is_error;
-      this.#emitir({ tipo: "fim", ok, custo: typeof m.total_cost_usd === "number" ? m.total_cost_usd : null, erros: ok ? [] : (m.errors ?? []).slice(0, 3).map(String) });
+      let custo = null;
+      let total = null;
+      if (typeof m.total_cost_usd === "number" && Number.isFinite(m.total_cost_usd)) {
+        total = m.total_cost_usd;
+        custo = custoDoTurno(this.totalAnterior, total);
+        this.totalAnterior = total;
+        this.aoCusto?.(this, custo, total);
+      }
+      this.#emitir({ tipo: "fim", ok, custo, total, erros: ok ? [] : (m.errors ?? []).slice(0, 3).map(String) });
       if (!this.pendente) this.#mudar("sua-vez");
     }
   }
@@ -328,7 +457,7 @@ class SessaoViva {
         id: randomUUID(),
         tipo: pergunta ? "pergunta" : "permissao",
         ferramenta,
-        resumo: pergunta ? "" : resumoDaFerramenta(ferramenta, input),
+        resumo: pergunta ? "" : resumoDaFerramenta(ferramenta, input, this.raizes),
         motivo: decisionReason ? String(decisionReason).slice(0, 300) : null,
         podeSempre: Array.isArray(suggestions) && suggestions.length > 0,
         // O pedido veio de dentro de um subagente (o Mr. Whiz local roda cada etapa num).
@@ -387,6 +516,18 @@ class SessaoViva {
     return { ok: true };
   }
 
+  /** Troca o modo de permissão da sessão em andamento (a escolha nova vale já, sem reabrir). */
+  async mudarModo(modo) {
+    try {
+      await this.q.setPermissionMode?.(modo);
+      this.#emitir({ tipo: "decisao", texto: `Modo de permissão: ${MODOS[modo]?.rotulo ?? modo}.` });
+      return true;
+    } catch (e) {
+      this.#emitir({ tipo: "erro", texto: `Não consegui trocar o modo de permissão para ${MODOS[modo]?.rotulo ?? modo}: ${String(e?.message ?? e).slice(0, 300)}` });
+      return false;
+    }
+  }
+
   async interromper() {
     if (this.pendente) this.pendente.resolver({ behavior: "deny", message: "A pessoa interrompeu pelo painel.", interrupt: true });
     try {
@@ -415,8 +556,13 @@ export class Sessoes {
    * cwd: o produto. carregarSdk: () => Promise<módulo do SDK> (o painel-motor.mjs, ou um falso nos testes).
    * pluginRoot: a raiz do plugin, carregada na sessão para os /fsf:* rodarem na mesma versão do painel.
    */
-  constructor({ cwd, carregarSdk, pluginRoot = null, opcoesExtras = {} }) {
+  constructor({ cwd, carregarSdk, pluginRoot = null, opcoesExtras = {}, consumo = null, produto = () => null }) {
     this.cwd = cwd;
+    // consumo: o registro do consumo da semana (painel-consumo.mjs), ou null (nos testes, nada é gravado fora do produto).
+    this.consumo = consumo;
+    // produto: () => o nome do produto, para o consumo separar por produto.
+    this.produto = produto;
+    this.arquivoPreferencias = join(cwd, ARQUIVO_PREFERENCIAS);
     this.carregarSdk = carregarSdk;
     this.pluginRoot = pluginRoot;
     this.opcoesExtras = opcoesExtras;
@@ -435,6 +581,37 @@ export class Sessoes {
     } catch {
       return {};
     }
+  }
+
+  /** O modo de permissão escolhido para as sessões deste produto (o padrão é "default"). */
+  modo() {
+    try {
+      const p = JSON.parse(readFileSync(this.arquivoPreferencias, "utf8"));
+      return ehModo(p?.modo) ? p.modo : MODO_PADRAO;
+    } catch {
+      return MODO_PADRAO;
+    }
+  }
+
+  /** Grava o modo do produto. Vale para as próximas sessões e as retomadas, e muda já nas que estão rodando. */
+  async definirModo(modo) {
+    if (!ehModo(modo)) return { ok: false, erro: `Modo de permissão desconhecido: ${String(modo).slice(0, 40)}.` };
+    let atual = {};
+    try {
+      atual = JSON.parse(readFileSync(this.arquivoPreferencias, "utf8")) ?? {};
+    } catch {
+      // Primeira preferência do produto.
+    }
+    mkdirSync(dirname(this.arquivoPreferencias), { recursive: true });
+    const tmp = `${this.arquivoPreferencias}.${process.pid}.tmp`;
+    writeFileSync(tmp, `${JSON.stringify({ ...atual, versao: 1, modo }, null, 2)}\n`);
+    renameSync(tmp, this.arquivoPreferencias);
+    const falhas = [];
+    for (const viva of this.vivas.values()) {
+      if (viva.estado === "encerrada" || viva.estado === "erro") continue;
+      if (!(await viva.mudarModo(modo))) falhas.push(viva.id);
+    }
+    return { ok: true, modo, ...(falhas.length ? { aviso: `${falhas.length} sessão(ões) em andamento não trocaram de modo: vale na próxima retomada.` } : {}) };
   }
 
   #gravar(sessoes) {
@@ -499,7 +676,7 @@ export class Sessoes {
     ].join("\n");
     return {
       cwd: this.cwd,
-      permissionMode: "default",
+      permissionMode: this.modo(),
       settingSources: ["user", "project", "local"],
       systemPrompt: { type: "preset", preset: "claude_code", append, snapshot: true },
       // O texto dos subagentes também (por padrão o SDK manda só as ferramentas): a página mostra o que cada um disse.
@@ -509,12 +686,33 @@ export class Sessoes {
     };
   }
 
+  #raizes() {
+    return { cwd: this.cwd, plugin: this.pluginRoot };
+  }
+
   #iniciar(sdk, id, extra, titulo, eventosIniciais = []) {
     this.terminadas.delete(id);
+    const vinculo = this.vinculos()[id] ?? {};
     const viva = new SessaoViva({
       id,
       sdk,
       eventosIniciais,
+      raizes: this.#raizes(),
+      totalAnterior: this.consumo?.ultimoTotal(id) ?? 0,
+      aoCusto: (s, custo, total) => {
+        try {
+          this.consumo?.registrarTurno({ sessao: s.id, pasta: this.cwd, produto: this.produto() ?? null, etapa: etapaDaSessao(vinculo), story: vinculo.alvo?.story ?? null, custo, total });
+        } catch {
+          // O consumo é só um painel: falhar ao gravar não pode derrubar a sessão.
+        }
+      },
+      aoLimite: (_s, info) => {
+        try {
+          this.consumo?.registrarLimite(info);
+        } catch {
+          // Idem.
+        }
+      },
       opcoes: { ...this.#opcoes(titulo), ...extra },
       aoEvento: (s, ev) => {
         if (ev.tipo === "estado") this.#atualizar(s.id, { ultimoEstado: ev.estado });
@@ -593,7 +791,7 @@ export class Sessoes {
     let seq = 0;
     return msgs
       .filter((m) => !m.parent_tool_use_id && (m.type === "user" || m.type === "assistant"))
-      .flatMap((m) => eventosDaMensagem(m.type, m.message))
+      .flatMap((m) => eventosDaMensagem(m.type, m.message, { raizes: this.#raizes() }))
       .flatMap((e) => (e.tipo === "ferramenta" && filhos.has(e.id) ? [e, ...filhos.get(e.id)] : [e]))
       .slice(-LIMITE_EVENTOS)
       .map((e) => ({ seq: ++seq, historico: true, ...e }));
@@ -613,7 +811,7 @@ export class Sessoes {
           if (!m.parent_tool_use_id || (m.type !== "user" && m.type !== "assistant")) continue;
           const pai = String(m.parent_tool_use_id);
           if (!filhos.has(pai)) filhos.set(pai, []);
-          filhos.get(pai).push(...eventosDaMensagem(m.type, m.message, { pai }));
+          filhos.get(pai).push(...eventosDaMensagem(m.type, m.message, { pai, raizes: this.#raizes() }));
         }
       }
     } catch {

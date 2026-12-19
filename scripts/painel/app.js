@@ -1,5 +1,6 @@
 // Interface do painel da fábrica. Sem build e sem dependências. P1: a linha de produção, só leitura. P2: as sessões
-// do Claude Code das etapas com uma pessoa (abrir, continuar, permissões, perguntas, pedir mudança).
+// do Claude Code das etapas com uma pessoa (abrir, continuar, permissões, perguntas, pedir mudança). Também: o modo de
+// permissão das sessões (por produto), o texto de cada subagente, o consumo da semana e os achados do review.
 // Todo texto vindo do GitHub ou de uma sessão (títulos, motivos, mensagens) entra por textContent, nunca como HTML.
 "use strict";
 
@@ -38,10 +39,13 @@ const estado = {
   sessoes: null, // { disponivel, motor, token, sessoes }
   aberta: null, // id da sessão no diálogo
   ultimoSeq: 0,
+  carregando: null, // id da sessão cujo histórico está sendo lido: o que chega pelo fluxo espera na fila
+  fila: [],
   fonte: null,
   ferramentas: new Map(), // id da chamada → <details> no diálogo, para pendurar o resultado
   resumos: new Map(), // id da execução do Actions aberta → o resumo lido (sobrevive ao redesenho de 30 s)
   grudado: true, // o diálogo acompanha o fim da conversa
+  consumo: null, // { disponivel, consumo } de /api/consumo
 };
 const $ = (id) => document.getElementById(id);
 
@@ -227,7 +231,7 @@ function desenharLinha(p) {
     }
   }
   const tabela = el("div", { class: "rolagem" }, el("table", { class: "matriz" }, el("caption", { class: "sr" }, "Stories por épico e etapa"), el("thead", {}, cabecalho), corpo));
-  return [fundacao, legenda(), tabela, desenharExecucoes(p)];
+  return [fundacao, legenda(), tabela, desenharExecucoes(p), desenharConsumo()];
 }
 
 function desenharExecucoes(p) {
@@ -379,6 +383,7 @@ function desenharDetalhe(p) {
       ),
     );
   }
+  if (s.revisao) blocos.push(blocoDoReview(s.revisao));
   blocos.push(blocoDeSessoes({ acoes: s.sessoes ?? [], alvoBase: { tipo: "story", story: s.numero }, ligadas: sessoesDoAlvo((a) => a?.tipo === "story" && a.story === s.numero) }));
   blocos.push(
     el(
@@ -406,6 +411,113 @@ function desenharDetalhe(p) {
   return blocos;
 }
 
+
+// --- Review da fábrica: os achados do último review e o que cada rodada corrigiu ---
+
+const CLASSE_GRAVIDADE = { Bloqueia: "tag-bloq", Importante: "tag-atencao", Menor: "", Reprovado: "tag-bloq" };
+
+function blocoDoReview(r) {
+  const nome = r.tipo === "parecer" ? "Parecer da fábrica" : "Review da fábrica";
+  const veredito = r.bloqueia === true ? el("span", { class: "tag tag-bloq" }, "Bloqueia o merge") : r.bloqueia === false ? el("span", { class: "tag" }, "Não bloqueia") : null;
+  const filhos = [
+    el("h3", { id: "t-review" }, `${nome} `, el("span", { class: "suave" }, `(${r.revisoes === 1 ? "1 review" : `${r.revisoes} reviews`} no PR)`)),
+    el(
+      "p",
+      { class: "pequeno review-cabeca" },
+      veredito,
+      el("span", {}, `Último: ${dataHora(r.em)}${r.sha ? ` · commit ${r.sha}` : ""}`),
+      r.atual ? null : el("span", { class: "suave" }, "· de um commit anterior: o PR mudou depois dele"),
+      link(r.url, "Abrir PR"),
+    ),
+  ];
+  if (r.motivo) filhos.push(el("p", { class: "pequeno" }, r.motivo));
+  if (r.achados.length) {
+    filhos.push(
+      el(
+        "ul",
+        { class: "achados" },
+        r.achados.map((a) => el("li", {}, el("span", { class: `tag ${CLASSE_GRAVIDADE[a.gravidade] ?? ""}` }, a.gravidade), el("div", {}, a.onde ? el("code", { class: "pequeno" }, a.onde) : null, el("span", {}, a.problema)))),
+      ),
+    );
+  } else filhos.push(el("p", { class: "suave pequeno" }, r.tipo === "parecer" ? "O parecer não reprovou nada." : "O review não apontou achados."));
+  for (const rd of r.rodadas) {
+    const quem = rd.commits.length && rd.commits.every((c) => c.whiz) ? " (Mr. Whiz)" : "";
+    const resumo = [rd.commits.length ? `${rd.commits.length} ${rd.commits.length === 1 ? "commit" : "commits"}${quem}` : "", rd.correcoes.length ? "o que corrigiu" : "", rd.revisadoEm ? `revisado de novo em ${dataHora(rd.revisadoEm)}` : "ainda sem review novo"].filter(Boolean).join(" · ");
+    filhos.push(
+      el(
+        "details",
+        { class: "rodada" },
+        el("summary", {}, el("strong", {}, `Depois do review ${rd.n}`), el("span", { class: "pequeno suave" }, ` ${resumo}`)),
+        rd.correcoes.map((c) => el("div", { class: "rodada-correcao" }, el("span", { class: "ev-quem" }, `O que a rodada corrigiu · ${dataHora(c.em)}`), textoDoClaude(c.texto))),
+        rd.commits.length ? el("ul", { class: "rodada-commits" }, rd.commits.map((c) => el("li", {}, el("code", { class: "pequeno" }, c.oid), el("span", {}, c.titulo)))) : null,
+      ),
+    );
+  }
+  return el("section", { class: "bloco-review", "aria-labelledby": "t-review" }, filhos);
+}
+
+// --- Consumo da semana ---
+
+const NOME_JANELA = { seven_day: "Limite semanal", seven_day_opus: "Limite semanal (Opus)", seven_day_sonnet: "Limite semanal (Sonnet)", five_hour: "Limite de 5 horas", seven_day_overage_included: "Limite semanal (excedente incluído)", overage: "Excedente" };
+
+function desenharConsumo() {
+  const titulo = el("h2", { id: "t-consumo", class: "titulo-secao" }, "Consumo dos últimos 7 dias");
+  const secao = (...f) => el("section", { class: "bloco", "aria-labelledby": "t-consumo" }, titulo, ...f);
+  const d = estado.consumo;
+  if (!d) return secao(el("p", { class: "suave" }, "Lendo o consumo…"));
+  if (!d.disponivel) return secao(el("p", { class: "suave" }, "Este painel não registra consumo."));
+  const c = d.consumo;
+  const partes = [
+    el(
+      "p",
+      { class: "pequeno" },
+      el("strong", {}, dolares(c.total)),
+      ` em todos os produtos desta máquina: ${dolares(c.painel)} nas sessões do painel e ${dolares(c.actions)} no Mr. Whiz no Actions (${c.execucoes} ${c.execucoes === 1 ? "execução lida" : "execuções lidas"}). `,
+      el("span", { class: "suave" }, "Estimativa do próprio Claude Code (total_cost_usd), não a fatura. Sessões abertas fora do painel não entram."),
+    ),
+  ];
+  const semanal = c.limites.filter((l) => l.tipo.startsWith("seven_day"));
+  if (semanal.length) {
+    for (const l of semanal) {
+      partes.push(el("p", { class: "pequeno" }, el("strong", {}, `${NOME_JANELA[l.tipo] ?? l.tipo} da assinatura: `), l.porcentagem != null ? `${l.porcentagem.toLocaleString("pt-BR")}% usado` : l.status ?? "sem porcentagem", l.renova ? ` · renova ${dataHora(l.renova)}` : "", el("span", { class: "suave" }, ` · visto numa sessão do painel em ${dataHora(l.visto)}`)));
+    }
+  } else {
+    partes.push(el("p", { class: "pequeno suave" }, "Limite semanal da assinatura: ainda sem leitura. O Claude Code não tem uma consulta dele para o painel; o uso aparece aqui depois que uma sessão do painel rodar um turno (o Claude manda o uso das janelas junto com a resposta)."));
+  }
+  if (!c.produtos.length) partes.push(el("p", { class: "suave" }, "Nada registrado nesta semana."));
+  for (const p of c.produtos) {
+    partes.push(
+      el(
+        "div",
+        { class: "rolagem" },
+        el(
+          "table",
+          { class: "consumo" },
+          el("caption", {}, el("strong", {}, p.produto), p.atual ? el("span", { class: "suave" }, " (este produto)") : null, ` · ${dolares(p.total)}`),
+          el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "Etapa"), el("th", { scope: "col" }, "Sessões do painel"), el("th", { scope: "col" }, "Mr. Whiz no Actions"), el("th", { scope: "col" }, "Total"))),
+          el(
+            "tbody",
+            {},
+            p.etapas.map((e) => el("tr", {}, el("th", { scope: "row" }, e.etapa), el("td", {}, e.painel ? dolares(e.painel) : "—"), el("td", {}, e.actions ? dolares(e.actions) : "—"), el("td", {}, dolares(e.total)))),
+          ),
+        ),
+      ),
+    );
+  }
+  return secao(...partes);
+}
+
+async function carregarConsumo() {
+  try {
+    const r = await fetch("/api/consumo", { headers: { Accept: "application/json" } });
+    const dados = await r.json();
+    if (!dados.ok) return;
+    estado.consumo = dados;
+    if (estado.visao === "linha" && estado.painel) desenhar();
+  } catch {
+    // Sem o consumo agora: a próxima rodada tenta de novo.
+  }
+}
 
 function desenharDetalheDaFundacao(p, chave) {
   const f = p.fundacao.find((x) => x.chave === chave);
@@ -450,6 +562,7 @@ function blocoDeSessoes({ acoes, alvoBase, ligadas, textoLivre = null }) {
   else if (!s.motor?.instalado) {
     filhos.push(el("p", { class: "pequeno" }, "Para abrir sessões pelo painel, instale uma vez o motor (o Claude Agent SDK, fora do plugin). Numa sessão do Claude Code neste produto:"), comando("/fsf:painel motor"));
   }
+  if (s?.disponivel && s.motor?.instalado) filhos.push(seletorDeModo());
   if (ligadas.length) {
     filhos.push(
       el(
@@ -485,6 +598,30 @@ function blocoDeSessoes({ acoes, alvoBase, ligadas, textoLivre = null }) {
   }
   if (!acoes.length && !ligadas.length) filhos.push(el("p", { class: "suave pequeno" }, "Nesta etapa não há sessão: ou ela já foi aprovada, ou é do Mr. Whiz (spec, dev, testes e review)."));
   return el("section", { class: "bloco-sessoes", "aria-labelledby": "t-sessoes" }, filhos);
+}
+
+// O modo de permissão das sessões deste produto. Vale para as próximas, as retomadas e as que estão rodando.
+function seletorDeModo() {
+  const s = estado.sessoes;
+  const modos = s.modos ?? [];
+  const atual = modos.find((m) => m.id === s.modo) ?? modos[0];
+  const id = "modo-sessoes";
+  const select = el("select", { id }, modos.map((m) => el("option", { value: m.id, selected: m.id === s.modo }, m.id === "default" ? `${m.rotulo} (padrão)` : m.rotulo)));
+  const dica = el("span", { class: "pequeno suave" }, atual?.descricao ?? "");
+  select.addEventListener("change", async () => {
+    select.disabled = true;
+    try {
+      const r = await postar("/api/sessoes/modo", { modo: select.value });
+      s.modo = r.modo;
+      if (r.aviso) mostrarErro(r.aviso);
+    } catch (e) {
+      mostrarErro(`Não consegui trocar o modo de permissão: ${e.message}`);
+    }
+    select.disabled = false;
+    desenhar();
+    if (estado.aberta) desenharCabecaDoDialogo();
+  });
+  return el("div", { class: "modo" }, el("label", { for: id, class: "pequeno" }, "Permissões das sessões deste produto"), select, dica);
 }
 
 async function postar(url, corpo) {
@@ -555,10 +692,8 @@ function ouvirEventos() {
       if (x) x.pendente = ev.pendente;
     }
     if (id === estado.aberta) {
-      if (ev.seq > estado.ultimoSeq) {
-        estado.ultimoSeq = ev.seq;
-        adicionarEvento(ev);
-      }
+      if (estado.carregando === id) estado.fila.push(ev);
+      else mostrarEventos([ev]);
       desenharCabecaDoDialogo();
     }
   });
@@ -597,6 +732,29 @@ function linhaDeFerramenta(ev) {
   return el("li", { class: "ev ev-ferramenta" }, detalhe);
 }
 
+// O texto de um subagente (o que ele disse e o relatório final) fica num bloco próprio logo abaixo da chamada,
+// recolhido: a lista de ferramentas continua dentro do "Subagente", e o texto não se perde no meio dela.
+function textoDoSubagente(detalhe) {
+  const li = detalhe.parentElement;
+  let bloco = li?.querySelector(":scope > details.sub-texto");
+  if (!bloco) {
+    bloco = el("details", { class: "sub-texto" }, el("summary", {}, el("span", {}, "O que o subagente disse"), el("span", { class: "pequeno suave sub-texto-conta" }, "")), el("div", { class: "sub-mensagens" }));
+    li?.append(bloco);
+  }
+  return bloco;
+}
+
+function contarTextoDoSubagente(bloco) {
+  const n = bloco.querySelectorAll(".sub-msg").length;
+  const final = bloco.querySelector(".sub-final") ? "o resultado final" : "";
+  const msgs = n ? `${n} ${n === 1 ? "mensagem" : "mensagens"}` : "";
+  bloco.querySelector(".sub-texto-conta").textContent = [msgs, final].filter(Boolean).join(" e ");
+}
+
+const mesmoTexto = (a, b) => String(a ?? "").replace(/\s+/g, " ").trim() === String(b ?? "").replace(/\s+/g, " ").trim();
+
+const minutos = (ms) => (ms >= 60_000 ? `${Math.round(ms / 60_000)} min` : `${Math.max(1, Math.round(ms / 1000))} s`);
+
 // O resultado não ganha linha própria: entra na chamada que o pediu.
 function penduraResultado(ev) {
   const detalhe = estado.ferramentas.get(ev.id);
@@ -604,6 +762,18 @@ function penduraResultado(ev) {
   const situacao = detalhe.querySelector(".ferr-estado");
   situacao.textContent = ev.erro ? "erro" : "ok";
   situacao.classList.add(ev.erro ? "ferr-erro" : "ferr-ok");
+  if (ev.relatorio && detalhe.classList.contains("ferr-agente")) {
+    // O relatório final do subagente: em markdown, no bloco do texto dele, com o que ele gastou.
+    const r = ev.relatorio;
+    const partes = [r.ferramentas != null ? `${r.ferramentas} ferramentas` : "", r.duracaoMs ? minutos(r.duracaoMs) : "", r.tokens ? `${Math.round(r.tokens / 1000)} mil tokens` : ""].filter(Boolean);
+    const bloco = textoDoSubagente(detalhe);
+    // A última mensagem do subagente costuma ser o próprio relatório: não mostra duas vezes.
+    const ultima = bloco.querySelector(".sub-mensagens > .sub-msg:last-child");
+    if (ultima && mesmoTexto(ultima.dataset.texto, r.texto)) ultima.remove();
+    bloco.querySelector(".sub-mensagens").append(el("div", { class: "sub-final" }, el("span", { class: "ev-quem" }, `Resultado final${partes.length ? ` · ${partes.join(" · ")}` : ""}`), textoDoClaude(r.texto || "(vazio)")));
+    contarTextoDoSubagente(bloco);
+    return;
+  }
   if (ev.texto) detalhe.append(el("div", { class: "ferr-bloco" }, el("span", { class: "ev-quem" }, ev.erro ? "Erro" : "Resultado"), el("pre", {}, ev.texto)));
 }
 
@@ -622,12 +792,21 @@ function linhaDeEvento(ev) {
     case "decisao":
       return el("li", { class: "ev ev-nota" }, ev.texto);
     case "fim":
-      return el("li", { class: "ev ev-nota" }, ev.ok ? `Turno terminado${typeof ev.custo === "number" ? ` · US$ ${ev.custo.toFixed(2)}` : ""}.` : `Turno terminou com erro${ev.erros?.length ? `: ${ev.erros.join("; ")}` : ""}.`);
+      return el("li", { class: "ev ev-nota" }, ev.ok ? `Turno terminado${custoDoFim(ev)}.` : `Turno terminou com erro${ev.erros?.length ? `: ${ev.erros.join("; ")}` : ""}.`);
     case "erro":
       return el("li", { class: "ev ev-erro", role: "alert" }, ev.texto);
     default:
       return null;
   }
+}
+
+const dolares = (v) => `US$ ${Number(v ?? 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+// O custo do turno e, quando é diferente, o total da sessão (o SDK manda o acumulado; o servidor tira a diferença).
+function custoDoFim(ev) {
+  if (typeof ev.custo !== "number") return "";
+  const total = typeof ev.total === "number" && Math.abs(ev.total - ev.custo) > 0.005 ? ` (sessão: ${dolares(ev.total)})` : "";
+  return ` · ${dolares(ev.custo)}${total}`;
 }
 
 function irParaOFim() {
@@ -641,6 +820,7 @@ function irParaOFim() {
 function destinoDo(ev) {
   const pai = ev.pai ? estado.ferramentas.get(ev.pai) : null;
   if (!pai) return $("sessao-eventos");
+  if (ev.tipo === "claude") return textoDoSubagente(pai).querySelector(".sub-mensagens");
   let lista = pai.querySelector(":scope > ol.sub");
   if (!lista) {
     lista = el("ol", { class: "sub" });
@@ -656,7 +836,13 @@ function destinoDo(ev) {
 
 function adicionarEvento(ev) {
   if (ev.tipo === "resultado") penduraResultado(ev);
-  else {
+  else if (ev.tipo === "claude" && ev.pai && estado.ferramentas.has(ev.pai)) {
+    const bloco = textoDoSubagente(estado.ferramentas.get(ev.pai));
+    const msg = el("div", { class: "sub-msg" }, textoDoClaude(ev.texto));
+    msg.dataset.texto = ev.texto;
+    bloco.querySelector(".sub-mensagens").append(msg);
+    contarTextoDoSubagente(bloco);
+  } else {
     const linha = linhaDeEvento(ev);
     if (!linha) return;
     destinoDo(ev).append(linha);
@@ -669,6 +855,10 @@ function adicionarEvento(ev) {
 function desenharPendente(x) {
   const caixa = $("sessao-pendente");
   const p = x?.pendente;
+  // O mesmo pedido já está na caixa: não redesenha, para não apagar o que a pessoa marcou ou escreveu.
+  const chave = globalThis.FsfSessao.chaveDoPendente(x?.id, p);
+  if (caixa.dataset.pedido === chave) return;
+  caixa.dataset.pedido = chave;
   caixa.replaceChildren();
   caixa.hidden = !p;
   if (!p) return;
@@ -690,11 +880,14 @@ function desenharPendente(x) {
     permitir.addEventListener("click", () => responder({ permitir: true }, botoes));
     sempre?.addEventListener("click", () => responder({ permitir: true, sempre: true }, botoes));
     negar.addEventListener("click", () => responder({ permitir: false, motivo: motivo.value }, botoes));
+    // append() escreveria "null" para o que falta (sem resumo, sem motivo): só entram os nós que existem.
     caixa.append(
-      el("strong", {}, `Permissão: ${p.ferramenta}${p.subagente ? " (num subagente)" : ""}`),
-      p.resumo ? el("code", { class: "pendente-resumo" }, p.resumo) : null,
-      p.motivo ? el("span", { class: "pequeno suave" }, p.motivo) : null,
-      el("div", { class: "sessao-acoes" }, ...botoes, motivo),
+      ...[
+        el("strong", {}, `Permissão: ${p.ferramenta}${p.subagente ? " (num subagente)" : ""}`),
+        p.resumo ? el("code", { class: "pendente-resumo" }, p.resumo) : null,
+        p.motivo ? el("span", { class: "pequeno suave" }, p.motivo) : null,
+        el("div", { class: "sessao-acoes" }, ...botoes, motivo),
+      ].filter(Boolean),
     );
     return;
   }
@@ -729,6 +922,11 @@ function desenharCabecaDoDialogo() {
   if (!x) return;
   $("sessao-titulo").textContent = x.titulo;
   $("sessao-comando").textContent = x.comando;
+  // O comando com a ideia ou o pedido pode ser longo: o cabeçalho mostra uma linha, e o texto inteiro fica no título
+  // (e na primeira mensagem da conversa).
+  $("sessao-comando").title = x.comando;
+  const modo = (estado.sessoes?.modos ?? []).find((m) => m.id === estado.sessoes?.modo);
+  $("sessao-modo").textContent = modo ? ` · Permissões: ${modo.rotulo}` : "";
   const tag = $("sessao-estado");
   tag.className = tagDaSessao(x).className;
   tag.textContent = ESTADO_SESSAO[x.estado] ?? x.estado;
@@ -736,9 +934,19 @@ function desenharCabecaDoDialogo() {
   desenharPendente(x);
 }
 
+// Mostra, em ordem e sem repetir, os eventos com numeração acima do último na tela.
+function mostrarEventos(...listas) {
+  for (const ev of globalThis.FsfSessao.eventosNovos(estado.ultimoSeq, ...listas)) {
+    estado.ultimoSeq = ev.seq;
+    adicionarEvento(ev);
+  }
+}
+
 async function abrirDialogo(id) {
   estado.aberta = id;
   estado.ultimoSeq = 0;
+  estado.carregando = id;
+  estado.fila = [];
   estado.ferramentas = new Map();
   estado.grudado = true;
   $("sessao-descer").hidden = true;
@@ -753,18 +961,19 @@ async function abrirDialogo(id) {
     const x = (estado.sessoes?.sessoes ?? []).find((y) => y.id === id);
     if (x) Object.assign(x, dados.sessao);
     else estado.sessoes?.sessoes.push(dados.sessao);
-    // Os que chegaram pelo fluxo enquanto a leitura corria já estão na tela: a numeração evita repetir.
-    for (const ev of dados.eventos) {
-      if (ev.seq > estado.ultimoSeq) {
-        estado.ultimoSeq = ev.seq;
-        adicionarEvento(ev);
-      }
-    }
+    // Os que chegaram pelo fluxo enquanto a leitura corria esperaram na fila: entram junto, na ordem, sem repetir.
+    mostrarEventos(dados.eventos, estado.fila);
     if (!dados.sessao.viva && dados.eventos.length) adicionarEvento({ tipo: "decisao", texto: "Sessão parada. Escreva abaixo para continuar de onde parou." });
     desenharCabecaDoDialogo();
     irParaOFim();
   } catch (e) {
     adicionarEvento({ tipo: "erro", texto: `Não consegui ler a sessão: ${e.message}` });
+  } finally {
+    if (estado.carregando === id) {
+      mostrarEventos(estado.fila);
+      estado.carregando = null;
+      estado.fila = [];
+    }
   }
   $("sessao-texto").focus();
 }
@@ -780,6 +989,8 @@ function ligarDialogo() {
   $("sessao-descer").addEventListener("click", irParaOFim);
   d.addEventListener("close", () => {
     estado.aberta = null;
+    estado.carregando = null;
+    estado.fila = [];
   });
   $("sessao-interromper").addEventListener("click", async () => {
     if (!estado.aberta) return;
@@ -820,9 +1031,10 @@ function desenhar() {
   estado.sel = escolherPadrao(p);
   desenharTopo(p);
   $("conteudo").replaceChildren(...(estado.visao === "aguardando" ? desenharAguardando(p) : desenharLinha(p)));
-  // Não redesenha o detalhe enquanto a pessoa escreve nele (o pedido de mudança): a atualização vem na próxima rodada.
+  // Não redesenha o detalhe enquanto a pessoa escreve nele (o pedido de mudança) ou escolhe o modo de permissão: a
+  // atualização vem na próxima rodada.
   const foco = document.activeElement;
-  const escrevendo = foco && $("detalhe").contains(foco) && (foco.tagName === "TEXTAREA" || foco.tagName === "INPUT") && foco.value;
+  const escrevendo = foco && $("detalhe").contains(foco) && (foco.tagName === "TEXTAREA" || foco.tagName === "INPUT" || foco.tagName === "SELECT") && foco.value;
   if (!escrevendo) $("detalhe").replaceChildren(...desenharDetalhe(p));
   $("atualizado").textContent = `Atualizado às ${hora(p.atualizado)}`;
 }
@@ -858,11 +1070,11 @@ document.addEventListener("DOMContentLoaded", () => {
   $("atualizar").addEventListener("click", () => carregar(true));
   $("detalhe").setAttribute("tabindex", "-1");
   ligarDialogo();
-  carregar();
+  carregar().then(carregarConsumo);
   carregarSessoes();
   setInterval(() => {
     if (document.visibilityState === "visible") {
-      carregar();
+      carregar().then(carregarConsumo);
       carregarSessoes();
     }
   }, INTERVALO_MS);

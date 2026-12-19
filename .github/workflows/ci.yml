@@ -80,7 +80,7 @@ jobs:
           SEGREDO_1: ${{ secrets.ANTHROPIC_API_KEY }}
           SEGREDO_2: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: node .github/scripts/eval-traces.mjs eval-results.json evals/results/traces
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v6
         if: ${{ always() && hashFiles('eval-results.json') != '' }}
         with:
           name: eval-results

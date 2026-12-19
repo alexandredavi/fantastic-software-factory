@@ -49,3 +49,23 @@ test("skills: todo --stage do gate.mjs é uma etapa que o fsf-gates reconhece e 
   }
   assert.ok(vistos >= 10);
 });
+
+// Retro 2026-12-19: toda execução do Mr. Whiz no Lida terminava com "Node.js 20 is deprecated … being forced to run on
+// Node.js 24: actions/upload-artifact@v5". A primeira versão de cada action oficial que roda em Node 24:
+const NODE24 = { checkout: 5, "setup-node": 5, "upload-artifact": 6, "download-artifact": 7 };
+
+test("workflows (templates e o CI do plugin): actions oficiais só em versões que rodam em Node 24", () => {
+  const arquivos = [
+    ...readdirSync(WF).filter((f) => f.endsWith(".yml")).map((f) => join(WF, f)),
+    ...readdirSync(join(ROOT, ".github/workflows")).filter((f) => f.endsWith(".yml")).map((f) => join(ROOT, ".github/workflows", f)),
+  ];
+  const velhas = [];
+  for (const arq of arquivos) {
+    for (const m of readFileSync(arq, "utf8").matchAll(/uses:\s*actions\/([\w-]+)@v(\d+)/g)) {
+      const minimo = NODE24[m[1]];
+      assert.ok(minimo, `${arq}: actions/${m[1]} sem versão mínima conhecida em NODE24 (acrescente ao teste)`);
+      if (Number(m[2]) < minimo) velhas.push(`${arq.replace(ROOT, "")}: actions/${m[1]}@v${m[2]} (mínimo v${minimo})`);
+    }
+  }
+  assert.deepEqual(velhas, []);
+});

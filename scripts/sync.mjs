@@ -9,7 +9,7 @@
 
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { git, print, parseArgs } from "./lib.mjs";
+import { git, print, parseArgs, noGithubActions } from "./lib.mjs";
 import { resolveDefault } from "./status.mjs";
 
 // to: branch de destino (padrão: o branch padrão). Use o branch do gate (ex.: docs/discovery) para revisar um PR aberto.
@@ -45,7 +45,7 @@ export function sync(cwd, { to } = {}) {
   if (current !== target) {
     const local = git(cwd, "rev-parse", "--verify", "--quiet", `refs/heads/${target}`).ok;
     if (!local && !hasRemoteRef) return { ok: false, error: `O branch ${target} não existe nem local nem em origin.` };
-    const sw = local ? git(cwd, "switch", target) : git(cwd, "switch", "-c", target, "--track", remoteRef);
+    const sw = local ? git(cwd, "switch", target) : git(cwd, "switch", "-c", target, noGithubActions() ? "--no-track" : "--track", remoteRef);
     if (!sw.ok) return { ok: false, error: `Não consegui trocar para ${target}: ${sw.err}` };
     switched = true;
   }

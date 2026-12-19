@@ -36,6 +36,7 @@ node ${CLAUDE_PLUGIN_ROOT}/scripts/status.mjs .
   - `spec` → spec técnica aprovada: siga.
   - `backlog` ou `design` → falta etapa anterior. Diga qual (`/fsf:prototipo` ou `/fsf:spec`) e pare.
   - `dev` ou `done` → já implementada. Diga isso e pare.
+- **Story que espera outra**: a story tem `espera` em `stories[]` (outra story pronta para dev, ou com o PR de dev aberto, cria a mesma tabela ou o mesmo arquivo de domínio: `espera.em`) → **pare antes do passo 1**, com `Parei: <espera.motivo>.` Rodar as duas ao mesmo tempo faz os dois PRs nascerem em conflito, com duas migrações de mesmo número, e o merge na ordem errada quebra o preview (Lida, #18 e #19). No Mr. Whiz (`rodandoNoWhiz: true`), acrescente `Depois do merge do PR da #<espera.story>, dispare de novo com /fsf:whiz <n>.` e registre o diário com `--resultado falhou`. Fora dele, mostre o motivo e pergunte se a pessoa quer seguir mesmo assim (ela resolve o conflito depois); sem resposta, pare.
 - **Banco em produção sem o `/fsf:deploy`**: `artifacts.deploy.merged` é `false` e a story cria schema ou depende de banco em produção (a Técnica tem modelo de dados, tabela, coluna ou migração; ou a story lê ou grava dados reais, inclusive login e sessão) → **pare antes do passo 1**, com `Parei: a #<n> precisa de banco em produção e o /fsf:deploy ainda não foi instalado. Rode /fsf:deploy antes do dev.` (com `artifacts.deploy.pendingPr`: `Mergeie o PR #<m> do /fsf:deploy antes do dev.`). Não crie o banco por conta própria: **nunca pelo *Storage* da Vercel** (*Create Database* → Neon), nem com uma `DATABASE_URL` criada à mão, nem aplicando migração em produção com `npm run db:migrate`. O banco de produção vem da integração **Neon-Managed** que o `/fsf:deploy` guia, a única que apaga sozinha o branch do banco de cada preview, e quem migra é o build da Vercel. Pelo *Storage*, o plano gratuito do Neon (10 branches) acaba depois de alguns PRs e todo preview passa a falhar ("Resource provisioning failed"), como aconteceu no Lida. Story que não toca o banco segue; diga no fim que o `/fsf:deploy` ainda falta.
 - Story em `in-review` em `stories[]` → o PR de dev já existe. Para continuar nele: `node ${CLAUDE_PLUGIN_ROOT}/scripts/sync.mjs . --to feat/<n>-<slug>`.
 
@@ -101,7 +102,7 @@ npm run migracoes
 npm run trace
 ```
 
-Os cinco primeiros precisam passar. Corrija e rode de novo. O `trace` ainda falha nos ACs desta story (os testes de aceite são do `/fsf:testes`), mas **não pode mostrar nenhuma linha `✖ regra …`**: cada regra da spec precisa existir no arquivo citado, com `describe("<funcao>")` no teste ao lado.
+Os cinco primeiros precisam passar. Corrija e rode de novo. Para rodar só um arquivo de teste de unidade, use `npm run test -- <arquivo>` (chamar o vitest pelo npx pede aprovação e, no Mr. Whiz, é negado). O `trace` ainda falha nos ACs desta story (os testes de aceite são do `/fsf:testes`), mas **não pode mostrar nenhuma linha `✖ regra …`**: cada regra da spec precisa existir no arquivo citado, com `describe("<funcao>")` no teste ao lado.
 
 **Testes de aceite das stories anteriores**: trocar mocks por dados reais quebra fácil o que já estava aprovado, e o CI do PR roda esses testes. Se existe algum `e2e/*.spec.ts`, rode depois do `build` (timeout de 600000 ms; o primeiro `install` baixa o Chromium):
 

@@ -102,12 +102,65 @@ export function specSemBanco(text) {
 function listSpecs(cwd, ref) {
   let files = [];
   const read = (p) => (ref ? run("git", ["show", `${ref}:${p}`], cwd) : readFileSync(join(cwd, p), "utf8"));
+  const existe = (p) => (ref ? run("git", ["cat-file", "-e", `${ref}:${p}`], cwd) !== null : existsSync(join(cwd, p)));
   if (ref) files = (run("git", ["ls-tree", "--name-only", `${ref}:docs/specs`], cwd) ?? "").split("\n").filter((f) => f.endsWith(".md")).map((f) => `docs/specs/${f}`);
   else if (existsSync(join(cwd, "docs/specs"))) files = readdirSync(join(cwd, "docs/specs")).filter((f) => f.endsWith(".md")).map((f) => `docs/specs/${f}`);
   return files.map((path) => {
     const text = read(path) ?? "";
-    return { path, ...readSpecFrontmatter(text), ...(specSemBanco(text) ? { semBanco: true } : {}) };
+    const fm = readSpecFrontmatter(text);
+    // Só a spec aprovada e ainda não implementada disputa o código com outra (veja esperaDaStory).
+    const recursos = fm.status === "spec" ? recursosDaSpec(text, existe) : null;
+    return { path, ...fm, ...(specSemBanco(text) ? { semBanco: true } : {}), ...(recursos && (recursos.tabelas.length || recursos.arquivos.length) ? { recursos } : {}) };
   }).sort((a, b) => (a.issue ?? 0) - (b.issue ?? 0));
+}
+
+// Retro 2026-12-19 (Lida, #18 e #19): duas stories prontas para dev que criam a mesma tabela (a mesma migração) ou o
+// mesmo arquivo de domínio novo não podem rodar ao mesmo tempo: os dois PRs nascem em conflito, com duas migrações de
+// mesmo número, e o merge na ordem errada quebra o preview.
+
+/** O que a Técnica cria: tabelas novas ou alteradas (Modelo de dados) e arquivos de domínio que ainda não existem. */
+export function recursosDaSpec(text, existe = () => false) {
+  const tecnica = text.split(/^##[ \t]+Técnica[ \t]*$/m)[1] ?? "";
+  const modelo = /^###\s+Modelo de dados\s*$([\s\S]*?)(?=^#{2,3}\s|(?![\s\S]))/m.exec(tecnica)?.[1] ?? "";
+  const tabelas = new Set();
+  for (const linha of modelo.split("\n")) {
+    const celulas = linha.split("|").map((c) => c.trim());
+    if (celulas.length < 3 || /sem mudan[çc]a/i.test(linha)) continue;
+    for (const m of celulas[1].matchAll(/`([A-Za-z_][\w]*)`/g)) tabelas.add(m[1]);
+  }
+  const arquivos = new Set([...tecnica.matchAll(/`(src\/lib\/domain\/[\w./-]+\.ts)`/g)].map((m) => m[1]).filter((p) => !existe(p)));
+  return { tabelas: [...tabelas], arquivos: [...arquivos] };
+}
+
+/**
+ * A story pronta para dev espera outra quando as duas criam a mesma coisa e a outra tem o PR de dev aberto ou, sem
+ * PR, tem número menor. A regra é a mesma para as duas execuções, então só uma segue. null = pode rodar já.
+ */
+export function esperaDaStory(story, stories, specs) {
+  if (story.stage !== "ready-for-dev") return null;
+  const aprovada = (n) => specs.find((s) => s.issue === n && s.status === "spec" && s.recursos);
+  const minha = aprovada(story.number);
+  if (!minha) return null;
+  const meus = [...minha.recursos.tabelas, ...minha.recursos.arquivos];
+  const candidatas = [];
+  for (const outra of stories) {
+    if (outra.number === story.number || !["ready-for-dev", "in-review"].includes(outra.stage)) continue;
+    const spec = aprovada(outra.number);
+    if (!spec) continue;
+    const dela = new Set([...spec.recursos.tabelas, ...spec.recursos.arquivos]);
+    const em = meus.filter((r) => dela.has(r));
+    if (!em.length) continue;
+    const comPr = outra.stage === "in-review";
+    if (comPr || outra.number < story.number) candidatas.push({ story: outra.number, pr: outra.pr?.number ?? null, em, comPr });
+  }
+  // A que já tem PR vem primeiro: é ela que precisa ser mergeada antes.
+  const e = candidatas.sort((a, b) => Number(b.comPr) - Number(a.comPr) || a.story - b.story)[0];
+  if (!e) return null;
+  const lista = e.em.map((r) => `\`${r}\``).join(", ");
+  const motivo = e.pr
+    ? `a #${story.number} e a #${e.story} criam ${lista}, e o PR #${e.pr} da #${e.story} ainda está aberto: rode o dev da #${story.number} depois do merge dele, a partir da main (senão os dois PRs nascem em conflito, com migrações de mesmo número)`
+    : `a #${story.number} e a #${e.story} criam ${lista} e as duas estão prontas para dev: a #${e.story} (número menor) vai primeiro, e o dev da #${story.number} roda depois do merge do PR dela (senão os dois PRs nascem em conflito, com migrações de mesmo número)`;
+  return { story: e.story, pr: e.pr, em: e.em, motivo };
 }
 
 // O branch do PR de dev já tem teste de aceite para a story (algum AC-<n>.x em e2e/)? null = não deu para saber.
@@ -252,6 +305,11 @@ export function collect(cwd) {
       };
     })
     .sort((a, b) => a.number - b.number);
+  const specs = listSpecs(cwd, def.ref);
+  for (const s of stories) {
+    const espera = esperaDaStory(s, stories, specs);
+    if (espera) s.espera = espera;
+  }
 
   // Mr. Whiz instalado no branch padrão: ele roda o dev e os testes no GitHub Actions quando a spec é mergeada.
   const whiz = artifactState(cwd, def.ref, ".github/workflows/fsf-whiz.yml");
@@ -281,7 +339,6 @@ export function collect(cwd) {
     done: count("done"),
   };
 
-  const specs = listSpecs(cwd, def.ref);
   const neon = gh.available && artifacts.deploy.merged ? neonBranches(prs, gh.closedPrs, gh.branches, def.name) : null;
   return {
     cwd, nome: nomeDoProduto(cwd), defaultBranch: def.name, comparedTo: def.ref, fetched: def.fetched,
@@ -389,7 +446,8 @@ export function nextStep(artifacts, stories, ghAvailable, defaultName = "main", 
     const what = gated.stage === "spec-review" ? "da spec técnica" : "do protótipo";
     return { action: "merge", command: `${cmd} ${gated.number}`, pr: gated.pr, story: gated.number, reason: `Revisar e mergear o PR #${gated.pr.number} ${what} da story #${gated.number}` };
   }
-  const ready = first("ready-for-dev");
+  // A story que espera outra (esperaDaStory) cede a vez para a próxima que pode seguir.
+  const ready = stories.find((s) => s.stage === "ready-for-dev" && !s.espera) ?? first("ready-for-dev");
   if (ready && whiz) {
     return {
       action: "wait", command: `/fsf:dev ${ready.number} --local`, story: ready.number,

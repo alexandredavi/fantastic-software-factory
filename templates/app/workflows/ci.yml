@@ -38,7 +38,7 @@ jobs:
       - name: Testes de aceite (Playwright)
         if: hashFiles('playwright.config.ts') != ''
         run: npm run test:e2e
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v6
         if: failure() && hashFiles('playwright.config.ts') != ''
         with:
           name: playwright-report

@@ -126,6 +126,12 @@ export function lerEntrada(corpo) {
     const r = new RegExp(`^##+\\s*${escaparRe(sec)}\\s*$([\\s\\S]*?)(?=^##+\\s|$(?![\\s\\S]))`, "m").exec(relatoBruto);
     if (r) relato[sec] = r[1].trim();
   }
+  // Retro 2026-12-19: relato escrito fora do modelo (sem nenhuma das seções) ia para o retro como {}. O texto
+  // inteiro, sem os títulos próprios, vira o Resultado: é o que a skill tinha a dizer.
+  if (!Object.keys(relato).length) {
+    const livre = relatoBruto.replace(/^#{2,6}[ \t]+.*$/gm, "").trim();
+    if (livre && livre !== "_Sem relato._") relato.Resultado = livre;
+  }
   return {
     etapa: attrs.etapa ?? null, resultado: attrs.resultado ?? null, story: attrs.story ? Number(attrs.story) : null,
     plugin: attrs.plugin ?? null, onde: attrs.onde ?? null, produto, falhas, relato,
@@ -188,7 +194,9 @@ export function registrar(opts = {}) {
 
   const relatoPath = resolve(cwd, typeof opts.relato === "string" ? opts.relato : join(DIR, "relato.md"));
   const relato = existsSync(relatoPath) ? readFileSync(relatoPath, "utf8") : "";
-  const avisos = relato ? [] : ["Sem relato: escreva .fsf/diario/relato.md (templates/diario.md) antes de registrar."];
+  const avisos = !relato ? ["Sem relato: escreva .fsf/diario/relato.md (templates/diario.md) antes de registrar."]
+    : SECOES.some((s) => new RegExp(`^#{2,6}\\s*${escaparRe(s)}\\s*$`, "m").test(relato)) ? []
+    : [`Relato fora do modelo: use os títulos de templates/diario.md (${SECOES.join(", ")}). O texto foi registrado como Resultado.`];
   const fatos = lerFatos(cwd);
   const agora = opts.agora ?? new Date();
   const repoInfo = jsonDe(gh(cwd, "repo", "view", "--json", "nameWithOwner,visibility"));

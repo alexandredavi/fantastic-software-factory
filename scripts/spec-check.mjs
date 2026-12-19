@@ -166,7 +166,10 @@ export function checkSpec(texto) {
 
   // Nenhum AC citado na Técnica que não exista no Produto (AC inventado ou de outra story).
   const inventados = acsEm(tecnica ?? "").filter((a) => !acs.includes(a));
-  add("sem-ac-inexistente", "A Técnica só cita ACs que existem na story", inventados.map((a) => `${a} não existe no Produto`));
+  // Retro 2026-12-19: AC de outra story (duas stories que dividem a tela) diz como citar: pela story, sem o ID do AC.
+  const daStory = (a) => Number(/^AC-(\d+)\./.exec(a)?.[1]);
+  add("sem-ac-inexistente", "A Técnica só cita ACs que existem na story", inventados.map((a) =>
+    issue && daStory(a) !== issue ? `${a} é da #${daStory(a)}: cite a story (#${daStory(a)}), sem o ID do AC` : `${a} não existe no Produto`));
 
   return { issue, acs, ok: checks.every((c) => c.ok), checks };
 }

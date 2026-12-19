@@ -589,3 +589,73 @@ test("cada story traz o número do épico, lido do corpo que o /fsf:backlog escr
   assert.equal(s.stories.find((x) => x.number === 2).epic, 1);
   assert.equal(s.stories.find((x) => x.number === 3).epic, null);
 });
+
+// Retro 2026-12-19 (Lida): o dev da #19 e o da #18 começaram no Actions com 2 minutos de diferença. As duas specs criavam
+// a tabela valor_hora e o domínio src/lib/domain/valores-hora.ts: duas migrações 0007, 10 arquivos em conflito, o
+// preview quebrado e três rodadas a mais. Nada avisou antes de rodar.
+import { recursosDaSpec, esperaDaStory } from "./status.mjs";
+
+const specLida = (issue, tabelas, dominio = "valores-hora", status = "spec") => `---
+issue: ${issue}
+slug: s${issue}
+status: ${status}
+---
+
+## Produto
+
+#### AC-${issue}.1 — algo
+
+## Técnica
+
+### Modelo de dados
+| Tabela | Coluna | Tipo | Regras |
+|---|---|---|---|
+${tabelas.map((t) => `| \`${t}\` (nova) | \`id\` | text | PK |\n| | \`x\` | text | not null |`).join("\n")}
+| \`projeto\`, \`user\` (existentes) | — | — | Sem mudança. |
+
+### Regras de negócio
+- \`registrar(db, {})\` em \`src/lib/domain/${dominio}.ts\` — grava
+- \`ler(db)\` em \`src/lib/domain/pessoas.ts\` — já existe
+`;
+
+test("recursosDaSpec: tabelas novas ou alteradas do Modelo de dados e arquivos de domínio que ainda não existem", () => {
+  const r = recursosDaSpec(specLida(19, ["valor_hora"]), (p) => p === "src/lib/domain/pessoas.ts");
+  assert.deepEqual(r, { tabelas: ["valor_hora"], arquivos: ["src/lib/domain/valores-hora.ts"] });
+  const alterada = "## Técnica\n\n### Modelo de dados\n| Tabela | Coluna | Tipo | Regras |\n|---|---|---|---|\n| `user` (existente) | `fuso` (nova) | text | nullable |\n";
+  assert.deepEqual(recursosDaSpec(alterada).tabelas, ["user"]);
+  assert.deepEqual(recursosDaSpec("## Técnica\n\n### Modelo de dados\n_Não se aplica._\n"), { tabelas: [], arquivos: [] });
+});
+
+test("esperaDaStory: com a mesma tabela, espera quem tem PR aberto ou, sem PR, a story de número menor", () => {
+  const specs = [
+    { issue: 18, status: "spec", recursos: { tabelas: ["valor_hora"], arquivos: ["src/lib/domain/valores-hora.ts"] } },
+    { issue: 19, status: "spec", recursos: { tabelas: ["valor_hora"], arquivos: ["src/lib/domain/valores-hora.ts"] } },
+    { issue: 20, status: "spec", recursos: { tabelas: ["apontamento"], arquivos: [] } },
+  ];
+  const corrida = [{ number: 18, stage: "ready-for-dev" }, { number: 19, stage: "ready-for-dev" }, { number: 20, stage: "ready-for-dev" }];
+  const e19 = esperaDaStory(corrida[1], corrida, specs);
+  assert.equal(e19.story, 18);
+  assert.deepEqual(e19.em, ["valor_hora", "src/lib/domain/valores-hora.ts"]);
+  assert.equal(esperaDaStory(corrida[0], corrida, specs), null, "a menor segue: as duas execuções decidem igual");
+  assert.equal(esperaDaStory(corrida[2], corrida, specs), null, "sem sobreposição, roda em paralelo");
+  // A #19 já abriu o PR: agora é a #18 que espera o merge dela.
+  const comPr = [{ number: 18, stage: "ready-for-dev" }, { number: 19, stage: "in-review", pr: { number: 68 } }];
+  assert.deepEqual([esperaDaStory(comPr[0], comPr, specs).story, esperaDaStory(comPr[0], comPr, specs).pr], [19, 68]);
+  // Já mergeada (spec em dev no branch padrão) ou ainda sem spec aprovada: não segura ninguém.
+  assert.equal(esperaDaStory(corrida[1], corrida, [{ ...specs[0], status: "dev" }, specs[1]]), null);
+  assert.equal(esperaDaStory(corrida[1], corrida, [specs[1]]), null);
+});
+
+test("collect: a story que espera vem marcada e o próximo passo é a que pode seguir", () => {
+  const dir = repo({ files: ALL, gh: { issues: [story(18, ["ready-for-dev"]), story(19, ["ready-for-dev"])], prs: [] } });
+  writeFileSync(join(dir, "docs/specs/18-definir.md"), specLida(18, ["valor_hora"]));
+  writeFileSync(join(dir, "docs/specs/19-reajustar.md"), specLida(19, ["valor_hora"]));
+  execFileSync("git", ["add", "-A"], { cwd: dir });
+  execFileSync("git", ["commit", "-q", "-m", "specs"], { cwd: dir });
+  const s = collect(dir);
+  const s19 = s.stories.find((x) => x.number === 19);
+  assert.equal(s19.espera?.story, 18);
+  assert.match(s19.espera.motivo, /valor_hora/);
+  assert.equal(s.stories.find((x) => x.number === 18).espera, undefined);
+  assert.equal(s.next.command, "/fsf:dev 18");
+});

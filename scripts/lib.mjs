@@ -14,6 +14,11 @@ export function run(cmd, args, cwd, { input } = {}) {
 
 export const git = (cwd, ...args) => run("git", args, cwd);
 
+// No GitHub Actions a claude-code-action restaura o .git/config depois de cada sessão e avisa ("The session changed
+// files that later steps trust"). O que só grava config (o upstream do push -u, o --track) fica de fora lá: o
+// workspace morre com o job, e os scripts sempre dizem o remoto e o branch por extenso (retro 2026-12-19).
+export const noGithubActions = (env = process.env) => env.GITHUB_ACTIONS === "true";
+
 // gh real, ou falso quando FSF_FAKE_GH=<arquivo-de-log> (testes): registra a chamada e devolve respostas plausíveis.
 let fakeCounter = 100;
 export function gh(cwd, ...args) {

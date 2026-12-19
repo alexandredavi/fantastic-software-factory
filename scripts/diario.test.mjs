@@ -187,3 +187,14 @@ test("entradas e títulos de antes do nome novo (esteira) continuam sendo lidos"
   const antiga = montarEntrada({ etapa: "dev", resultado: "ok", produto: "dono/app", plugin: "0.5.2", onde: "local", relato: RELATO, san: (x) => x }).replace("<!-- fsf:diario", "<!-- esteira:diario");
   assert.equal(lerEntrada(antiga).etapa, "dev");
 });
+
+test("retro 2026-12-19: relato fora do modelo (sem as seções) não some do retro", () => {
+  // O review da #18 e da #20 no Lida escreveu "##### Relato — review do PR #73" e um parágrafo: o retro lia {}.
+  const livre = "### Relato — review do PR #73 (story #20)\n\nReview rodado sem tropeços. O `npm run test` levou 74 s.\n";
+  const e = lerEntrada(montarEntrada({ etapa: "review", resultado: "ok", story: 20, produto: "dono/app", plugin: "0.17.0", onde: "whiz", relato: livre, san: (x) => x }));
+  assert.match(e.relato.Resultado ?? "", /Review rodado sem tropeços/);
+  assert.match(e.relato.Resultado, /74 s/);
+  // Com as seções do modelo, nada muda; sem relato nenhum, continua vazio.
+  assert.deepEqual(Object.keys(lerEntrada(montarEntrada({ etapa: "dev", resultado: "ok", produto: "dono/app", plugin: "0.17.0", onde: "local", relato: RELATO, san: (x) => x })).relato), ["Resultado", "Retrabalho", "Atritos", "Desvios", "Sugestão"]);
+  assert.deepEqual(lerEntrada(montarEntrada({ etapa: "dev", resultado: "ok", produto: "dono/app", plugin: "0.17.0", onde: "local", relato: "", san: (x) => x })).relato, {});
+});

@@ -313,3 +313,21 @@ test("retro 2026-11-29 (2): workflow do produto mais novo que o do plugin → n�
   assert.match(aviso, /\/plugin update/);
 
 });
+
+test("retro 2026-12-19: migrate.mjs de antes da v2 no produto → o dev (ensure db) diz como trazer a conferência do histórico", () => {
+  const dir = app();
+  mkdirSync(join(dir, "scripts/fsf"), { recursive: true });
+  // O migrate.mjs que o Lida tem: sem número de versão no cabeçalho.
+  writeFileSync(join(dir, "scripts/fsf/migrate.mjs"), "#!/usr/bin/env node\n// Aplica as migrações do Drizzle (./drizzle) no Neon, no começo do build da Vercel.\n");
+  const r = ensure("db", { cwd: dir, "skip-install": true });
+  assert.equal(r.ok, true, r.error);
+  const nota = r.notes.find((n) => n.includes("scripts/fsf/migrate.mjs"));
+  assert.ok(nota, `sem aviso do migrate.mjs: ${JSON.stringify(r.notes)}`);
+  assert.match(nota, /templates\/app\/fsf\/migrate\.mjs/);
+  assert.match(read(dir, "scripts/fsf/migrate.mjs"), /Aplica as migrações/, "não sobrescreve o do produto");
+  // Em dia (o do plugin): sem aviso; sem migrate.mjs (sem /fsf:deploy): sem aviso.
+  writeFileSync(join(dir, "scripts/fsf/migrate.mjs"), readFileSync(new URL("../templates/app/fsf/migrate.mjs", import.meta.url), "utf8"));
+  assert.equal(ensure("db", { cwd: dir, "skip-install": true }).notes.some((n) => n.includes("migrate.mjs")), false);
+  rmSync(join(dir, "scripts/fsf/migrate.mjs"));
+  assert.equal(ensure("db", { cwd: dir, "skip-install": true }).notes.some((n) => n.includes("migrate.mjs")), false);
+});

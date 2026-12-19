@@ -3,7 +3,7 @@
 // O merge desse PR é a aprovação humana da etapa.
 //
 // node gate.mjs --stage discovery --branch docs/discovery --title "docs(discovery): …" \
-//   --paths docs/product/discovery.md [--summary "texto"] [--stories 12,13] [--closes 12] [--allow-missing] [--cwd repo] [--body-file corpo.md]
+//   --paths docs/product/discovery.md [--summary "texto"] [--stories 12,13] [--closes 12] [--allow-missing] [--cwd repo] [--body-file corpo.md] [--comment-file nota.md]
 //
 // Corpo do PR: --summary + checklist de templates/gates/<stage>.md + marcador <!-- fsf:gate … -->.
 // No gate de spec, o corpo traz também a verificação determinística (spec-check.mjs), para ajudar a pessoa a
@@ -13,13 +13,16 @@
 // endereço previsto do preview do branch quando dá para calcular sem adivinhar. O workflow fsf-preview do produto
 // comenta a URL real do deploy quando ele termina (templates/app/fsf/preview-links.mjs, o mesmo código).
 //
+// --comment-file: num PR que já existe, o texto do arquivo vai como comentário, com o commit novo (ex.: o que a rodada
+// de achados corrigiu em cada achado). O corpo do PR não é reescrito, então o --summary não aparece ali.
+//
 // Sempre imprime JSON. Sem git ou sem GitHub, não falha: diz o que ficou salvo e o que falta.
 
 import { existsSync, readFileSync, writeFileSync, mkdtempSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
-import { git, gh, defaultBranch, parseArgs, list, print } from "./lib.mjs";
+import { git, gh, defaultBranch, parseArgs, list, print, noGithubActions } from "./lib.mjs";
 import { checkSpecs, secaoVerificacao } from "./spec-check.mjs";
 import { vercelStatus } from "./deploy-status.mjs";
 import { extrairRotas, secaoPreview, projetoDoPainel, aliasDoBranch, nomeDoProduto } from "../templates/app/fsf/preview-links.mjs";
@@ -144,6 +147,8 @@ export function openGate(opts) {
   const removidos = paths.filter((p) => removido(cwd, p));
   const missing = paths.filter((p) => !existsSync(join(cwd, p)) && !removidos.includes(p));
   if (missing.length) return { ok: false, error: `Arquivos não encontrados: ${missing.join(", ")}` };
+  const notaPath = typeof opts["comment-file"] === "string" ? resolve(cwd, opts["comment-file"]) : null;
+  if (notaPath && !existsSync(notaPath)) return { ok: false, error: `--comment-file não encontrado: ${opts["comment-file"]}` };
 
   // Lida do working tree, que é a versão que vai para o commit.
   const verif = verificarEtapa(cwd, stage, paths);
@@ -227,7 +232,8 @@ export function openGate(opts) {
     return { ...base, committed, baseBranch, reason: "Sem remoto no GitHub ou gh sem login: commit feito localmente, PR não aberto." };
   }
 
-  const push = git(cwd, "push", "-u", "origin", branch);
+  // -u só fora do Actions: lá o upstream só sujaria o .git/config, que a claude-code-action restaura.
+  const push = git(cwd, "push", ...(noGithubActions() ? [] : ["-u"]), "origin", branch);
   if (!push.ok) return { ok: false, error: `git push falhou: ${push.err}` };
 
   const existing = gh(cwd, "pr", "list", "--head", branch, "--state", "open", "--json", "number,url");
@@ -238,6 +244,12 @@ export function openGate(opts) {
     if (verif && committed) {
       const f = join(mkdtempSync(join(tmpdir(), "fsf-pr-")), "verificacao.md");
       writeFileSync(f, `${verif.secao.replace(/^### /, "### Nova versão — ")}\n`);
+      gh(cwd, "pr", "comment", prs[0].url, "--body-file", f);
+    }
+    if (notaPath && committed) {
+      const f = join(mkdtempSync(join(tmpdir(), "fsf-pr-")), "nota.md");
+      // O texto vem primeiro: o painel reconhece a rodada de achados pelo começo do corpo ("## Achados corrigidos").
+      writeFileSync(f, `${readFileSync(notaPath, "utf8").trim()}\n\nCommit \`${git(cwd, "rev-parse", "--short", "HEAD").out}\`\n`);
       gh(cwd, "pr", "comment", prs[0].url, "--body-file", f);
     }
     return { ...base, opened: true, existed: true, committed, baseBranch, url: prs[0].url };

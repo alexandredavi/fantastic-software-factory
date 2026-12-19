@@ -39,6 +39,8 @@ Faça a mudança com as regras da própria skill: as de código, as de Design Sy
 
 Atualize o PR com **o mesmo comando do `gate.mjs` da etapa** (passo de abrir o gate da skill): ele faz o commit e o push no mesmo branch e comenta a verificação nova. Nunca `git push` à mão. Num PR de spec que volta ao Design (telas), acrescente ao `--paths` do gate da spec: `src,package.json,package-lock.json,components.json`.
 
+**Pedido para resolver conflito com a main** (ex.: outra story mergeada criou a mesma tabela): fique com o lado da main no que ela já entregou. **Migração**: nunca junte duas migrações nem edite `drizzle/meta/_journal.json` à mão. Apague a migração deste PR que a main substituiu (`git rm`), deixe a da main e rode `npm run db:generate` para gerar só o que ainda faltar. Diga na resposta que o branch do Neon do preview deste PR tem a migração antiga aplicada e precisa ser apagado ou resetado antes do próximo deploy (o `scripts/fsf/migrate.mjs` v2 para o build com esse aviso). **Spec**: função ou tipo que mudou de nome muda em **toda** a Técnica (Regras de negócio, Contratos, Troca dos mocks, Plano de testes e Decisões), não só numa subseção, com a linha em "Alterações depois da aprovação".
+
 **Nunca mergeie** o PR, nem peça para mergear: o merge é da pessoa (ou do passo de merge automático do workflow, que tem as regras dele).
 
 ## 5. Voltar a uma etapa aprovada

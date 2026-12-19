@@ -140,3 +140,13 @@ test("o aviso das funções (pura) aparece como ⚠️ na seção do PR de spec"
   const secao = secaoVerificacao({ specs: [{ path: "docs/specs/10-timer.md", ...checkSpec(pura) }], pedeJulgamento: [] });
   assert.match(secao, /\| ⚠️ declaradas puras[^|]*normalizarDescricao/);
 });
+
+test("retro 2026-12-19: AC de outra story na Técnica reprova dizendo como citar a outra story", () => {
+  // Lida: a spec da #18 citou AC-19.1 e a da #19 citou AC-18.4 (as duas dividem a tela). Cada uma perdeu uma rodada.
+  const r = checkSpec(trocar(real(1), "(AC-10.4)", "(AC-10.4, AC-11.2)"));
+  const c = r.checks.find((x) => x.id === "sem-ac-inexistente");
+  assert.equal(c.ok, false);
+  assert.match(c.detalhe, /AC-11\.2 é da #11: cite a story \(#11\), sem o ID do AC/);
+  const inventado = checkSpec(trocar(real(1), "(AC-10.4)", "(AC-10.4, AC-10.9)")).checks.find((x) => x.id === "sem-ac-inexistente");
+  assert.match(inventado.detalhe, /AC-10\.9 não existe no Produto/);
+});

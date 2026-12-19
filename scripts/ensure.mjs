@@ -193,6 +193,19 @@ export function ensure(feature, opts = {}) {
     }
   }
 
+  // O migrate.mjs do produto (do /fsf:deploy) não é sobrescrito. Antes da v2 ele não confere o histórico do banco
+  // (migração pulada em silêncio, preview com a migração trocada): o dev e o deploy dizem como trazer a nova.
+  if (feature === "db" || feature === "deploy") {
+    const rel = "scripts/fsf/migrate.mjs";
+    if (existsSync(join(cwd, rel)) && !changed.includes(rel)) {
+      const noProduto = versaoDoCabecalho(readFileSync(join(cwd, rel), "utf8")) ?? 1;
+      const doPlugin = versaoDoCabecalho(readFileSync(join(T, "fsf/migrate.mjs"), "utf8"));
+      if (doPlugin != null && noProduto < doPlugin) {
+        notes.push(`O ${rel} do produto é a v${noProduto}; este plugin traz a v${doPlugin}, que confere o histórico do banco antes de migrar (migração que seria pulada em silêncio, preview com uma migração trocada) e mostra a mensagem do Postgres. Não sobrescrevi: copie templates/app/fsf/migrate.mjs do plugin por cima dele e abra um PR só com ele.`);
+      }
+    }
+  }
+
   if (feature === "componentes") {
     // A regra de lint do produto não é sobrescrita: sem a fsf-arch/estados, diz como trazer a nova.
     const regra = join(cwd, "eslint-rules/fsf-arch.mjs");

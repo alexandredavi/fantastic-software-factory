@@ -453,3 +453,63 @@ test("Mr. Whiz v11 no produto: o PR de protótipo, spec e código diz como pedir
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("retro 2026-12-19: no GitHub Actions o gate não mexe no .git/config (a claude-code-action restaurava e avisava)", () => {
+  // Toda sessão do Mr. Whiz que abria ou atualizava um PR terminava com "The session changed files that later steps
+  // trust, so they were restored: .git/config": o push -u gravava branch.<nome>.remote/merge.
+  const { dir } = productRepo();
+  const path = writeArtifact(dir);
+  const antes = readFileSync(join(dir, ".git/config"), "utf8");
+  const anterior = process.env.GITHUB_ACTIONS;
+  process.env.GITHUB_ACTIONS = "true";
+  try {
+    const r = openGate({ cwd: dir, stage: "discovery", branch: "docs/discovery", title: "docs(discovery): x", paths: path, stories: "" });
+    assert.equal(r.ok, true, r.error);
+    assert.equal(r.opened, true);
+  } finally {
+    if (anterior === undefined) delete process.env.GITHUB_ACTIONS; else process.env.GITHUB_ACTIONS = anterior;
+  }
+  assert.equal(readFileSync(join(dir, ".git/config"), "utf8"), antes);
+  // Fora do Actions, o push continua ligando o branch ao remoto (git pull funciona para a pessoa). O próprio CI do
+  // plugin roda com GITHUB_ACTIONS=true: tira a variável só para esta parte.
+  const local = productRepo();
+  delete process.env.GITHUB_ACTIONS;
+  try {
+    openGate({ cwd: local.dir, stage: "discovery", branch: "docs/discovery", title: "docs(discovery): x", paths: writeArtifact(local.dir), stories: "" });
+  } finally {
+    if (anterior !== undefined) process.env.GITHUB_ACTIONS = anterior;
+  }
+  assert.match(readFileSync(join(local.dir, ".git/config"), "utf8"), /\[branch "docs\/discovery"\]/);
+});
+
+test("retro 2026-12-19: --comment-file comenta no PR aberto o que o commit novo mudou (rodada de achados)", () => {
+  // Lida: "Story #19 · dev · achados 1" corrigiu no PR #68 sem dizer no PR o que corrigiu em cada achado. O --summary
+  // não aparece num PR que já existe (o corpo não é reescrito).
+  const { dir, log } = productRepo();
+  const path = writeArtifact(dir, "src/x.ts");
+  const args = { cwd: dir, stage: "dev", branch: "feat/19-reajustar", closes: "19", title: "feat(#19): x", paths: path };
+  openGate(args);
+  process.env.FSF_FAKE_GH_PRS = JSON.stringify([{ number: 68, url: "https://github.com/fake/produto/pull/68" }]);
+  try {
+    mkdirSync(join(dir, ".fsf"), { recursive: true });
+    writeFileSync(join(dir, ".fsf/achados-corrigidos.md"), "## Achados corrigidos\n\n| Achado | O que mudou |\n|---|---|\n| #70 valor acima do integer | teto em lerReais |\n");
+    writeFileSync(join(dir, path), "export const x = 2;\n");
+    const r = openGate({ ...args, "comment-file": ".fsf/achados-corrigidos.md" });
+    assert.equal(r.ok, true, r.error);
+    assert.equal(r.existed, true);
+    const comment = chamadas(log).find((c) => c[0] === "pr" && c[1] === "comment");
+    assert.ok(comment, "gh pr comment não foi chamado");
+    assert.equal(comment[2], "https://github.com/fake/produto/pull/68");
+    const corpo = readFileSync(comment[comment.indexOf("--body-file") + 1], "utf8");
+    assert.match(corpo, /^## Achados corrigidos\n/, "o corpo começa pelo título que o painel lê");
+    assert.match(corpo, /#70 valor acima do integer/);
+    assert.match(corpo, new RegExp(`\`${sh(dir, "rev-parse", "--short", "HEAD")}\``), "cita o commit");
+    // Sem commit novo, nada a comentar; arquivo inexistente é erro de uso, antes de mexer no repo.
+    const antes = chamadas(log).filter((c) => c[1] === "comment").length;
+    openGate({ ...args, "comment-file": ".fsf/achados-corrigidos.md" });
+    assert.equal(chamadas(log).filter((c) => c[1] === "comment").length, antes);
+    assert.equal(openGate({ ...args, "comment-file": ".fsf/nao-existe.md" }).ok, false);
+  } finally {
+    delete process.env.FSF_FAKE_GH_PRS;
+  }
+});

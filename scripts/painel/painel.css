@@ -209,3 +209,32 @@ ol.sub .ev-quem { font-size: 11px; }
 .p-falha { color: var(--atencao-escuro); font-weight: 600; }
 .p-rodando .passo-marca { color: var(--whiz); }
 .p-sucesso .passo-marca { color: var(--suave); }
+
+/* --- Modo de permissão, texto do subagente, review e consumo --- */
+.modo { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.modo select { font: inherit; min-height: 36px; padding: 0 8px; border: 1px solid var(--borda); border-radius: 6px; background: var(--superficie); color: var(--tinta); }
+.sub-texto { margin-top: 6px; }
+.sub-texto > summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; cursor: pointer; font-size: 13px; font-weight: 600; color: var(--whiz); }
+.sub-mensagens { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.sub-msg .ev-texto, .sub-final .ev-texto { padding: 6px 10px; font-size: 13px; color: var(--tinta); }
+.sub-final { display: flex; flex-direction: column; gap: 2px; }
+.sub-final .ev-texto { border-color: var(--whiz); }
+.bloco-review { display: flex; flex-direction: column; gap: 8px; }
+.review-cabeca { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0; }
+.achados { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.achados li { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; }
+.achados li .tag { flex: none; }
+.achados li > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.achados .tag:not(.tag-bloq):not(.tag-atencao) { background: var(--borda-2); color: var(--tinta); }
+.rodada { padding: 8px 10px; border: 1px solid var(--borda); border-radius: 6px; background: var(--fundo); }
+.rodada > summary { cursor: pointer; font-size: 13px; }
+.rodada-correcao { display: flex; flex-direction: column; gap: 2px; margin-top: 8px; }
+.rodada-correcao .ev-texto { font-size: 13px; }
+.rodada-commits { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.rodada-commits li { display: flex; gap: 8px; align-items: baseline; }
+.consumo { width: 100%; border-collapse: collapse; font-size: 13px; }
+.consumo caption { text-align: left; padding: 10px 12px 4px; font-size: 14px; }
+.consumo th, .consumo td { text-align: left; padding: 6px 12px; border-top: 1px solid var(--borda-2); }
+.consumo thead th { font-size: 12px; font-weight: 600; color: var(--suave); text-transform: uppercase; letter-spacing: 0.05em; }
+.consumo td { font-variant-numeric: tabular-nums; }
+.consumo tbody th { font-weight: 500; }

@@ -14,7 +14,10 @@
 // node painel.mjs motor [instalar]      → o estado do motor das sessões; instalar baixa o Agent SDK (fora do plugin)
 //
 // Testes: FSF_GH_FIXTURE (o do status.mjs), FSF_RUNS_FIXTURE=<arquivo.json> (a saída do gh run list) e
-// FSF_RUN_VIEW_FIXTURE=<arquivo.json> ({ "<id>": saída do gh run view --json jobs, com "anotacoes": [...] }).
+// FSF_RUN_VIEW_FIXTURE=<arquivo.json> ({ "<id>": saída do gh run view --json jobs, com "anotacoes": [...] }),
+// FSF_RUN_LOG_FIXTURE=<arquivo.json> ({ "<id>": o texto do gh run view --log }) e FSF_PRS_FIXTURE=<arquivo.json>
+// (a saída do gh pr list --json number,url,headRefOid,reviews,comments,commits). O consumo da semana grava em
+// FSF_PAINEL_CONSUMO, quando definido (veja painel-consumo.mjs).
 
 import { execFile, spawn } from "node:child_process";
 import { randomBytes, timingSafeEqual } from "node:crypto";
@@ -24,7 +27,9 @@ import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "./lib.mjs";
 import { carregarSdk, estadoDoMotor, instalarMotor } from "./painel-motor.mjs";
-import { Sessoes, acaoDaFundacao, acoesDaStory, planoDaSessao } from "./painel-sessoes.mjs";
+import { Consumo, arquivoDoConsumo, consumoDaSemana, custosDoLog, DIAS } from "./painel-consumo.mjs";
+import { reviewDaFabrica } from "./painel-review.mjs";
+import { MODOS, Sessoes, acaoDaFundacao, acoesDaStory, planoDaSessao } from "./painel-sessoes.mjs";
 
 const AQUI = dirname(fileURLToPath(import.meta.url));
 const STATUS = join(AQUI, "status.mjs");
@@ -208,8 +213,12 @@ function separarEpico(titulo) {
   return m ? { cap: m[1], titulo: m[2] } : { cap: null, titulo: titulo ?? "" };
 }
 
-/** O modelo que a página desenha. Puro: recebe a saída do status.mjs e as execuções do Mr. Whiz. */
-export function montarPainel(status, execucoes = { disponivel: false, lista: [] }, agora = new Date()) {
+/**
+ * O modelo que a página desenha. Puro: recebe a saída do status.mjs, as execuções do Mr. Whiz e os PRs abertos com
+ * reviews, comentários e commits (para os achados do review da fábrica de cada story).
+ */
+export function montarPainel(status, execucoes = { disponivel: false, lista: [] }, agora = new Date(), prs = []) {
+  const prPorNumero = new Map((prs ?? []).map((pr) => [pr.number, pr]));
   const ctx = contexto(status);
   const storiesBrutas = status.stories ?? [];
   // Execuções ignoradas (o filtro do job barrou: um comentário de PR sem /whiz, outra label) não são do Mr. Whiz.
@@ -232,7 +241,14 @@ export function montarPainel(status, execucoes = { disponivel: false, lista: [] 
     local: ctx.local?.story === s.number ? { etapa: ctx.local.etapa, inicio: ctx.local.inicio ?? null } : null,
     execucoes: runs.filter((r) => r.story === s.number).slice(0, 5),
   }));
-  for (const s of stories) s.sessoes = acoesDaStory(s);
+  for (const s of stories) {
+    s.sessoes = acoesDaStory(s);
+    const pr = s.pr?.number ? prPorNumero.get(s.pr.number) : null;
+    s.revisao = pr ? reviewDaFabrica(pr) : null;
+    // Na linha de produção, a célula do Review diz quantos achados o review do commit atual apontou.
+    const review = s.celulas.find((c) => c.etapa === "Review");
+    if (review && s.stage === "in-review" && s.revisao?.atual && s.revisao.resumo) review.nota = review.nota ? `${review.nota} · ${s.revisao.resumo}` : s.revisao.resumo;
+  }
 
   const conhecidos = new Set((status.epics ?? []).map((e) => e.number));
   const grupo = (lista) => ({ total: lista.length, concluidas: lista.filter((s) => s.stage === "done").length });
@@ -311,6 +327,56 @@ export async function lerExecucoes(cwd, status, env = process.env) {
   }
 }
 
+/** Os PRs abertos com os reviews, comentários e commits: a fonte dos achados do review da fábrica. [] sem GitHub. */
+export async function lerPrsDeReview(cwd, status, env = process.env) {
+  if (env.FSF_PRS_FIXTURE) return JSON.parse(readFileSync(env.FSF_PRS_FIXTURE, "utf8"));
+  if (status.github !== "ok") return [];
+  try {
+    const out = await executar("gh", ["pr", "list", "--state", "open", "--limit", "100", "--json", "number,url,headRefOid,reviews,comments,commits"], { cwd, env });
+    return JSON.parse(out || "[]");
+  } catch {
+    // Sem os PRs, a linha de produção aparece do mesmo jeito, só sem os achados.
+    return [];
+  }
+}
+
+/** O log inteiro de uma execução (gh run view --log), para o custo de cada sessão do Claude. */
+export async function lerLogDaExecucao(cwd, id, env = process.env) {
+  if (!ID_DE_EXECUCAO.test(String(id))) throw new Error("Execução inválida.");
+  if (env.FSF_RUN_LOG_FIXTURE) {
+    const x = JSON.parse(readFileSync(env.FSF_RUN_LOG_FIXTURE, "utf8"))[id];
+    if (typeof x !== "string") throw new Error("Execução sem log na fixture.");
+    return x;
+  }
+  return executar("gh", ["run", "view", String(id), "--log"], { cwd, env });
+}
+
+const TERMINADA = new Set(["sucesso", "falha", "cancelada"]);
+
+/**
+ * Lê o custo das execuções do Mr. Whiz da semana que ainda não estão no registro do consumo. Uma execução terminada
+ * não muda: cada log é lido uma vez. No máximo `limite` por chamada, uma de cada vez, para não pesar no gh.
+ */
+export async function coletarCustosDoActions({ lista = [], stories = [], consumo, lerLog, produto = null, pasta = null, agora = new Date(), limite = 6, tentadas = new Set() }) {
+  const desde = agora.getTime() - (DIAS + 1) * 24 * 60 * 60 * 1000;
+  const candidatas = lista
+    .map((r) => (r.estado ? r : normalizarExecucao(r)))
+    .filter((r) => r.id && TERMINADA.has(r.estado) && Date.parse(r.criado) >= desde && !tentadas.has(String(r.id)) && !consumo.temExecucao(r.id))
+    .slice(0, limite);
+  let lidas = 0;
+  for (const r of candidatas) {
+    tentadas.add(String(r.id));
+    try {
+      const sessoes = custosDoLog(await lerLog(r.id));
+      consumo.registrarExecucao(r.id, { em: r.criado, pasta, produto, story: descreverExecucao(r, stories).story, sessoes });
+      lidas++;
+    } catch {
+      // Sem o log agora (gh fora do ar, log expirado): tenta de novo quando o painel reiniciar.
+    }
+  }
+  return lidas;
+}
+
 /** O resumo de uma execução para a página: jobs, passos que rodaram e as anotações (::error:: e ::warning::). */
 export function normalizarDetalhe(run, anotacoes = []) {
   const corte = (t, n) => {
@@ -363,14 +429,18 @@ export async function lerDetalheDaExecucao(cwd, id, env = process.env) {
   return { ok: true, execucao: normalizarDetalhe(run, anotacoes) };
 }
 
-export async function carregarPainel(cwd, env = process.env) {
+/** aoCarregar({ status, execucoes, painel }): o servidor usa para o consumo (nome do produto e execuções da semana). */
+export async function carregarPainel(cwd, env = process.env, { aoCarregar = null } = {}) {
   let status;
   try {
     status = JSON.parse(await executar(process.execPath, [STATUS, cwd], { cwd, env }));
   } catch (e) {
     throw new Error(`status.mjs falhou: ${String(e.stderr || e.message).trim().slice(0, 1000)}`);
   }
-  return montarPainel(status, await lerExecucoes(cwd, status, env));
+  const [execucoes, prs] = await Promise.all([lerExecucoes(cwd, status, env), lerPrsDeReview(cwd, status, env)]);
+  const painel = montarPainel(status, execucoes, new Date(), prs);
+  aoCarregar?.({ status, execucoes, painel });
+  return painel;
 }
 
 // --- Servidor ---
@@ -397,7 +467,7 @@ function responder(res, codigo, corpo, tipo = "application/json; charset=utf-8")
  * cabeçalho X-FSF-Token (um segredo aleatório por servidor, que só a própria página consegue ler em /api/sessoes) e
  * corpo JSON de até 64 KB: um site de fora não abre sessão nem roda comando, nem por formulário, nem por fetch.
  */
-export function criarServidor({ carregar, pasta = PASTA_ESTATICA, validadeMs = VALIDADE_MS, sessoes = null, motor = () => estadoDoMotor(), token = randomBytes(24).toString("hex"), lerExecucao = null } = {}) {
+export function criarServidor({ carregar, pasta = PASTA_ESTATICA, validadeMs = VALIDADE_MS, sessoes = null, motor = () => estadoDoMotor(), token = randomBytes(24).toString("hex"), lerExecucao = null, consumo = null } = {}) {
   let cache = null;
   let quando = 0;
   let emCurso = null;
@@ -476,6 +546,10 @@ export function criarServidor({ carregar, pasta = PASTA_ESTATICA, validadeMs = V
 
   async function postDeSessao(req, res, caminho) {
     const corpo = await lerJson(req);
+    if (caminho === "/api/sessoes/modo") {
+      const r = await sessoes.definirModo(corpo.modo);
+      return responder(res, r.ok ? 200 : 400, r);
+    }
     if (caminho === "/api/sessoes") {
       const r = await obter(false);
       if (!r.ok) return responder(res, 502, r);
@@ -531,7 +605,14 @@ export function criarServidor({ carregar, pasta = PASTA_ESTATICA, validadeMs = V
     }
     if (url.pathname === "/api/sessoes") {
       if (!sessoes) return responder(res, 200, { ok: true, disponivel: false, sessoes: [] });
-      return responder(res, 200, { ok: true, disponivel: true, motor: motor(), token, sessoes: sessoes.lista() });
+      const modos = Object.entries(MODOS).map(([id, m]) => ({ id, ...m }));
+      return responder(res, 200, { ok: true, disponivel: true, motor: motor(), token, modo: sessoes.modo(), modos, sessoes: sessoes.lista() });
+    }
+    if (url.pathname === "/api/consumo") {
+      if (!consumo) return responder(res, 200, { ok: true, disponivel: false });
+      const r = await obter(false);
+      const produto = r.ok ? r.painel.produto?.nome ?? r.painel.produto?.pasta ?? null : null;
+      return responder(res, 200, { ok: true, disponivel: true, consumo: consumoDaSemana(consumo.dados(), { produto }) });
     }
     const execucao = /^\/api\/execucoes\/(\d{1,20})$/.exec(url.pathname);
     if (execucao && lerExecucao) {
@@ -644,9 +725,25 @@ async function servir(cwd, { porta = PORTA_PADRAO, abrir = false } = {}) {
     if (abrir) abrirNavegador(existente.url);
     return saida({ ok: true, url: existente.url, pid: existente.pid, jaRodando: true });
   }
+  // O consumo da semana: um registro para a máquina toda (todos os produtos), na pasta de cache do usuário.
+  const consumo = new Consumo({ arquivo: arquivoDoConsumo() });
+  let produto = null;
+  let coletando = false;
+  const tentadas = new Set();
+  const aoCarregar = ({ status, execucoes, painel }) => {
+    produto = painel.produto?.nome ?? painel.produto?.pasta ?? null;
+    if (coletando || !execucoes.disponivel) return;
+    coletando = true;
+    // Em segundo plano: a página não espera os logs do Actions.
+    coletarCustosDoActions({ lista: execucoes.lista, stories: status.stories ?? [], consumo, lerLog: (id) => lerLogDaExecucao(cwd, id), produto, pasta: resolve(cwd), tentadas })
+      .catch(() => {})
+      .finally(() => {
+        coletando = false;
+      });
+  };
   // As sessões (P2) existem sempre; o motor (o Agent SDK) só é carregado quando a pessoa abre a primeira.
-  const sessoes = new Sessoes({ cwd: resolve(cwd), carregarSdk: () => carregarSdk(), pluginRoot: dirname(AQUI) });
-  const server = criarServidor({ carregar: () => carregarPainel(cwd), sessoes, lerExecucao: (id) => lerDetalheDaExecucao(cwd, id) });
+  const sessoes = new Sessoes({ cwd: resolve(cwd), carregarSdk: () => carregarSdk(), pluginRoot: dirname(AQUI), consumo, produto: () => produto });
+  const server = criarServidor({ carregar: () => carregarPainel(cwd, process.env, { aoCarregar }), sessoes, lerExecucao: (id) => lerDetalheDaExecucao(cwd, id), consumo });
   const p = await escutar(server, porta);
   const url = `http://127.0.0.1:${p}/`;
   const arquivo = caminhoServidor(cwd);

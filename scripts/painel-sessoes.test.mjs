@@ -7,9 +7,15 @@ import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { carregarSdk, estadoDoMotor, pastaDoMotor, SDK_VERSAO } from "./painel-motor.mjs";
+import { Consumo } from "./painel-consumo.mjs";
 import {
+  ARQUIVO_PREFERENCIAS,
   ARQUIVO_SESSOES,
+  MODOS,
   Sessoes,
+  custoDoTurno,
+  etapaDaSessao,
+  relatorioDoSubagente,
   acaoDaFundacao,
   acoesDaStory,
   entradaDaFerramenta,
@@ -52,7 +58,9 @@ async function* roteiroPadrao(texto, options, sessao, decisoes) {
   yield doClaude([{ type: "text", text: `Começo por: ${r2.updatedInput?.answers?.[PERGUNTA]}` }]);
 }
 
-function sdkFalso({ roteiro = roteiroPadrao, historico = {} } = {}) {
+// custos: o total_cost_usd acumulado de cada resultado, em ordem (o último se repete). antesDoResultado: mensagens
+// extras do SDK no fim de cada turno (um rate_limit_event, por exemplo).
+function sdkFalso({ roteiro = roteiroPadrao, historico = {}, custos = [0.01], antesDoResultado = () => [] } = {}) {
   const consultas = [];
   const decisoes = [];
   const lidos = [];
@@ -63,13 +71,16 @@ function sdkFalso({ roteiro = roteiroPadrao, historico = {} } = {}) {
     query({ prompt, options }) {
       // Retomar devolve outro id, como o Claude Code faz ao continuar uma sessão.
       const sessao = options.sessionId ?? `${options.resume.slice(0, 30)}-retomada`;
-      const consulta = { options, interrupcoes: 0, fechada: false };
+      const consulta = { options, interrupcoes: 0, fechada: false, modos: [] };
       consultas.push(consulta);
+      let turno = 0;
       const gen = (async function* () {
         yield { type: "system", subtype: "init", session_id: sessao };
         for await (const msg of prompt) {
           yield* roteiro(String(msg.message.content), options, sessao, decisoes);
-          yield { type: "result", subtype: "success", is_error: false, total_cost_usd: 0.01, session_id: sessao };
+          for (const extra of antesDoResultado(String(msg.message.content))) yield { session_id: sessao, ...extra };
+          const custo = custos[Math.min(turno++, custos.length - 1)];
+          yield { type: "result", subtype: "success", is_error: false, total_cost_usd: custo, session_id: sessao };
         }
       })();
       gen.interrupt = async () => {
@@ -77,6 +88,9 @@ function sdkFalso({ roteiro = roteiroPadrao, historico = {} } = {}) {
       };
       gen.close = () => {
         consulta.fechada = true;
+      };
+      gen.setPermissionMode = async (modo) => {
+        consulta.modos.push(modo);
       };
       return gen;
     },
@@ -529,4 +543,149 @@ test("a interface das sessões só escreve texto e só carrega scripts do própr
   assert.match(app, /"X-FSF-Token"/, "toda escrita leva o token");
   const html = readFileSync(join(pasta, "index.html"), "utf8");
   assert.deepEqual([...html.matchAll(/<script src="([^"]+)"/g)].map((m) => m[1]), ["/markdown.js", "/app.js"]);
+});
+
+// --- Modo de permissão, relatório do subagente e consumo ---
+
+test("modo: o padrão continua 'default'; a escolha fica no produto, vale para as novas e muda já nas que rodam", async () => {
+  const cwd = produto();
+  const sdk = sdkFalso();
+  const sessoes = new Sessoes({ cwd, carregarSdk: async () => sdk });
+  assert.equal(sessoes.modo(), "default");
+  assert.deepEqual(Object.keys(MODOS), ["default", "acceptEdits", "auto"]);
+
+  const { id } = await sessoes.abrir(PLANO_PROTOTIPO);
+  assert.equal(sdk.consultas[0].options.permissionMode, "default");
+  await esperar(() => sessaoNa(sessoes, id)?.estado === "permissao", "permissão");
+
+  assert.match((await sessoes.definirModo("bypassPermissions")).erro, /desconhecido/, "só os modos da lista");
+  assert.match((await sessoes.definirModo(undefined)).erro, /desconhecido/);
+  assert.equal(sessoes.modo(), "default");
+
+  assert.deepEqual(await sessoes.definirModo("auto"), { ok: true, modo: "auto" });
+  assert.equal(JSON.parse(readFileSync(join(cwd, ARQUIVO_PREFERENCIAS), "utf8")).modo, "auto");
+  assert.deepEqual(sdk.consultas[0].modos, ["auto"], "a sessão em andamento troca de modo sem reabrir");
+  assert.ok((await sessoes.eventos(id)).some((e) => e.tipo === "decisao" && e.texto === "Modo de permissão: Auto."));
+  // O pedido de permissão que já estava aberto continua esperando a pessoa no painel.
+  assert.equal(sessaoNa(sessoes, id).estado, "permissao");
+
+  // Outra instância (o painel reiniciou) lê a escolha do produto; a sessão nova abre no modo escolhido.
+  const depois = new Sessoes({ cwd, carregarSdk: async () => sdk });
+  assert.equal(depois.modo(), "auto");
+  await depois.abrir({ ...PLANO_PROTOTIPO, chave: "story:8:prototipo", comando: "/fsf:prototipo 8" });
+  assert.equal(sdk.consultas[1].options.permissionMode, "auto");
+  // Os pedidos de permissão continuam chegando no modo auto (o classificador em dúvida pergunta pelo canUseTool).
+  await esperar(() => depois.lista().some((x) => x.estado === "permissao"), "permissão no auto");
+
+  // Arquivo de preferência estragado volta para o padrão.
+  writeFileSync(join(cwd, ARQUIVO_PREFERENCIAS), "{ruim");
+  assert.equal(new Sessoes({ cwd, carregarSdk: async () => sdk }).modo(), "default");
+  sessoes.fecharTudo();
+  depois.fecharTudo();
+});
+
+test("rotas: trocar o modo exige o token do painel; a lista diz o modo e as opções", async () => {
+  const sessoes = new Sessoes({ cwd: produto(), carregarSdk: async () => sdkFalso() });
+  await comPainel(sessoes, async (porta) => {
+    const certo = { origin: `http://127.0.0.1:${porta}`, "x-fsf-token": "t".repeat(48), "content-type": "application/json" };
+    const trocar = (corpo, cabecalhos = certo) => http(porta, { caminho: "/api/sessoes/modo", metodo: "POST", cabecalhos, corpo });
+    const lista = JSON.parse((await http(porta, { caminho: "/api/sessoes" })).corpo);
+    assert.equal(lista.modo, "default");
+    assert.deepEqual(lista.modos.map((m) => m.id), ["default", "acceptEdits", "auto"]);
+    assert.ok(lista.modos.every((m) => m.rotulo && m.descricao));
+    const { "x-fsf-token": _, ...semToken } = certo;
+    assert.equal((await trocar({ modo: "auto" }, semToken)).codigo, 403);
+    assert.equal((await trocar({ modo: "bypassPermissions" })).codigo, 400);
+    assert.equal((await trocar({ modo: "acceptEdits" })).codigo, 200);
+    assert.equal(JSON.parse((await http(porta, { caminho: "/api/sessoes" })).corpo).modo, "acceptEdits");
+  });
+});
+
+const HAND_BACK = [
+  "  <tools-used-before-summary>Bash, Read</tools-used-before-summary>",
+  "  ",
+  "[Subagent hand-back] The text below is the final report of a subagent. The report follows:",
+  "  Publiquei o review no PR #68 com **bloqueia=sim**.",
+  "  ",
+  "  | Checagem | Resultado |",
+  "  |---|---|",
+  "  | CI | ✅ |",
+  "agentId: a02e (use SendMessage with to: 'a02e' to continue this agent)",
+  "<usage>subagent_tokens: 123698",
+  "tool_uses: 32",
+  "duration_ms: 361759</usage>",
+].join("\n");
+
+test("relatorioDoSubagente: tira a moldura do Claude Code, desfaz o recuo e lê o que o subagente gastou", () => {
+  assert.deepEqual(relatorioDoSubagente(HAND_BACK), {
+    texto: "Publiquei o review no PR #68 com **bloqueia=sim**.\n\n| Checagem | Resultado |\n|---|---|\n| CI | ✅ |",
+    ferramentas: 32,
+    duracaoMs: 361759,
+    tokens: 123698,
+  });
+  assert.equal(relatorioDoSubagente("3 stories"), null, "resultado comum não é relatório");
+  assert.equal(relatorioDoSubagente(undefined), null);
+  // Sem o bloco de uso (outra versão do Claude Code): o texto sai do mesmo jeito.
+  assert.deepEqual(relatorioDoSubagente("[Subagent hand-back] x. The report follows:\n  só isto\n"), { texto: "só isto", ferramentas: null, duracaoMs: null, tokens: null });
+
+  // No evento: o resultado da chamada do Agent vem com o relatório limpo, e o texto do subagente vem com o pai.
+  const [resultado] = eventosDaMensagem("user", { content: [{ type: "tool_result", tool_use_id: "ag1", content: [{ type: "text", text: HAND_BACK }] }] });
+  assert.equal(resultado.relatorio.ferramentas, 32);
+  assert.equal(resultado.texto, resultado.relatorio.texto);
+  assert.doesNotMatch(resultado.texto, /hand-back|agentId|usage/);
+  const doSub = eventosDaMensagem("assistant", { content: [{ type: "text", text: "Agora as checagens." }, { type: "tool_use", id: "t9", name: "Bash", input: { command: "gh pr checks 68" } }] }, { pai: "ag1" });
+  assert.deepEqual(doSub.map((e) => [e.tipo, e.pai]), [["claude", "ag1"], ["ferramenta", "ag1"]]);
+  const comum = eventosDaMensagem("user", { content: [{ type: "tool_result", tool_use_id: "t1", content: "3 stories" }] });
+  assert.equal(comum[0].relatorio, undefined);
+});
+
+test("custo: o turno grava a diferença do total acumulado, com a etapa da sessão; o aviso de limite fica guardado", async () => {
+  const cwd = produto();
+  const consumo = new Consumo({ arquivo: join(produto(), "consumo.json") });
+  const limite = { type: "rate_limit_event", rate_limit_info: { status: "allowed_warning", rateLimitType: "seven_day", utilization: 0.82, resetsAt: 1_900_000_000 } };
+  const sdk = sdkFalso({ custos: [0.4, 0.4, 1.0], antesDoResultado: (t) => (t === "e o limite?" ? [limite] : []) });
+  const sessoes = new Sessoes({ cwd, carregarSdk: async () => sdk, consumo, produto: () => "Lida" });
+  const plano = { ok: true, chave: "fundacao:discovery", titulo: "Discovery (fundação)", comando: "/fsf:discovery", alvo: { tipo: "fundacao", chave: "discovery" } };
+  const { id } = await sessoes.abrir(plano);
+  await esperar(() => sessaoNa(sessoes, id)?.estado === "sua-vez", "primeiro turno");
+  assert.equal((await sessoes.enviar(id, "segue")).ok, true);
+  // esperar() é síncrono: conta os fins nos eventos da sessão viva.
+  const fins = () => (sessoes.vivas.get(id)?.eventos ?? []).filter((e) => e.tipo === "fim");
+  await esperar(() => fins().length === 2, "segundo turno");
+  assert.equal((await sessoes.enviar(id, "e o limite?")).ok, true);
+  await esperar(() => fins().length === 3, "terceiro turno");
+
+  assert.deepEqual(fins().map((e) => [Math.round(e.custo * 100) / 100, e.total]), [[0.4, 0.4], [0, 0.4], [0.6, 1.0]]);
+  const d = consumo.dados();
+  assert.deepEqual(d.turnos.map((t) => [t.produto, t.etapa, Math.round(t.custo * 100) / 100, t.sessao]), [["Lida", "Discovery", 0.4, id], ["Lida", "Discovery", 0.6, id]], "turno sem custo não vira linha");
+  assert.equal(consumo.ultimoTotal(id), 1.0);
+  assert.deepEqual({ ...d.limites.seven_day, visto: "?" }, { status: "allowed_warning", utilizacao: 0.82, renova: new Date(1_900_000_000 * 1000).toISOString(), visto: "?" });
+
+  // Retomada (o painel reiniciou): o total salvo da sessão continua, então o primeiro turno não conta de novo.
+  sessoes.fecharTudo();
+  const sdk2 = sdkFalso({ custos: [1.25] });
+  const depois = new Sessoes({ cwd, carregarSdk: async () => sdk2, consumo, produto: () => "Lida" });
+  assert.equal((await depois.enviar(id, "volta")).ok, true);
+  await esperar(() => consumo.dados().turnos.length === 3, "turno da retomada");
+  assert.equal(Math.round(consumo.dados().turnos[2].custo * 100) / 100, 0.25);
+  depois.fecharTudo();
+});
+
+test("custoDoTurno e etapaDaSessao", () => {
+  assert.equal(custoDoTurno(0, 0.3), 0.3);
+  assert.equal(Math.round(custoDoTurno(0.3, 0.5) * 100) / 100, 0.2);
+  assert.equal(custoDoTurno(0.5, 0.2), 0.2, "a contagem recomeçou (/clear ou retomada sem o total): o turno é o total");
+  const casos = [
+    [{ comando: "/fsf:discovery", alvo: { tipo: "fundacao", chave: "discovery" } }, "Discovery"],
+    [{ comando: "/fsf:design-system", alvo: { tipo: "fundacao", chave: "designSystem" } }, "Design system"],
+    [{ comando: "/fsf:prototipo 7", chave: "story:7:prototipo", alvo: { tipo: "story", story: 7, acao: "prototipo" } }, "Protótipo"],
+    [{ comando: "/fsf:dev 19 --pedido", chave: "story:19:pedido:1", alvo: { tipo: "story", story: 19, acao: "pedido" } }, "Dev"],
+    [{ comando: "/fsf:spec 19 --pedido", chave: "story:19:pedido:2" }, "Spec"],
+    [{ comando: "/fsf:whiz local 19 review", chave: "story:19:whiz:in-review" }, "Review"],
+    [{ comando: "/fsf:whiz local 19", chave: "story:19:whiz:ready-for-dev" }, "Dev, testes e review"],
+    [{ comando: "/fsf:whiz local 19", chave: "story:19:whiz:design-approved" }, "Spec"],
+    [{ comando: "qualquer coisa" }, "Outra"],
+    [{}, "Outra"],
+  ];
+  for (const [v, etapa] of casos) assert.equal(etapaDaSessao(v), etapa, JSON.stringify(v));
 });

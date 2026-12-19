@@ -486,7 +486,7 @@ test("retro 2026-12-19: --comment-file comenta no PR aberto o que o commit novo 
   process.env.FSF_FAKE_GH_PRS = JSON.stringify([{ number: 68, url: "https://github.com/fake/produto/pull/68" }]);
   try {
     mkdirSync(join(dir, ".fsf"), { recursive: true });
-    writeFileSync(join(dir, ".fsf/achados-corrigidos.md"), "| Achado | O que mudou |\n|---|---|\n| #70 valor acima do integer | teto em lerReais |\n");
+    writeFileSync(join(dir, ".fsf/achados-corrigidos.md"), "## Achados corrigidos\n\n| Achado | O que mudou |\n|---|---|\n| #70 valor acima do integer | teto em lerReais |\n");
     writeFileSync(join(dir, path), "export const x = 2;\n");
     const r = openGate({ ...args, "comment-file": ".fsf/achados-corrigidos.md" });
     assert.equal(r.ok, true, r.error);
@@ -495,6 +495,7 @@ test("retro 2026-12-19: --comment-file comenta no PR aberto o que o commit novo 
     assert.ok(comment, "gh pr comment não foi chamado");
     assert.equal(comment[2], "https://github.com/fake/produto/pull/68");
     const corpo = readFileSync(comment[comment.indexOf("--body-file") + 1], "utf8");
+    assert.match(corpo, /^## Achados corrigidos\n/, "o corpo começa pelo título que o painel lê");
     assert.match(corpo, /#70 valor acima do integer/);
     assert.match(corpo, new RegExp(`\`${sh(dir, "rev-parse", "--short", "HEAD")}\``), "cita o commit");
     // Sem commit novo, nada a comentar; arquivo inexistente é erro de uso, antes de mexer no repo.

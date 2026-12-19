@@ -248,7 +248,8 @@ export function openGate(opts) {
     }
     if (notaPath && committed) {
       const f = join(mkdtempSync(join(tmpdir(), "fsf-pr-")), "nota.md");
-      writeFileSync(f, `Commit \`${git(cwd, "rev-parse", "--short", "HEAD").out}\`\n\n${readFileSync(notaPath, "utf8").trim()}\n`);
+      // O texto vem primeiro: o painel reconhece a rodada de achados pelo começo do corpo ("## Achados corrigidos").
+      writeFileSync(f, `${readFileSync(notaPath, "utf8").trim()}\n\nCommit \`${git(cwd, "rev-parse", "--short", "HEAD").out}\`\n`);
       gh(cwd, "pr", "comment", prs[0].url, "--body-file", f);
     }
     return { ...base, opened: true, existed: true, committed, baseBranch, url: prs[0].url };

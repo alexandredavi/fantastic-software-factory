@@ -37,6 +37,7 @@ test("achados: a rodada comenta no PR o que corrigiu em cada achado, pelo --comm
   assert.match(ach, /\.fsf\/achados-corrigidos\.md/);
   assert.match(ach, /--comment-file \.fsf\/achados-corrigidos\.md/);
   assert.match(ach, /\| Achado \| O que mudou \| Arquivos \|/);
+  assert.match(ach, /`## Achados corrigidos`/, "o título que o painel lê");
   assert.match(read("templates/app/workflows/fsf-whiz.yml"), /\.fsf\/ está no \.gitignore/, "o arquivo fica fora do commit");
 });
 

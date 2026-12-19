@@ -470,9 +470,15 @@ test("retro 2026-12-19: no GitHub Actions o gate não mexe no .git/config (a cla
     if (anterior === undefined) delete process.env.GITHUB_ACTIONS; else process.env.GITHUB_ACTIONS = anterior;
   }
   assert.equal(readFileSync(join(dir, ".git/config"), "utf8"), antes);
-  // Fora do Actions, o push continua ligando o branch ao remoto (git pull funciona para a pessoa).
+  // Fora do Actions, o push continua ligando o branch ao remoto (git pull funciona para a pessoa). O próprio CI do
+  // plugin roda com GITHUB_ACTIONS=true: tira a variável só para esta parte.
   const local = productRepo();
-  openGate({ cwd: local.dir, stage: "discovery", branch: "docs/discovery", title: "docs(discovery): x", paths: writeArtifact(local.dir), stories: "" });
+  delete process.env.GITHUB_ACTIONS;
+  try {
+    openGate({ cwd: local.dir, stage: "discovery", branch: "docs/discovery", title: "docs(discovery): x", paths: writeArtifact(local.dir), stories: "" });
+  } finally {
+    if (anterior !== undefined) process.env.GITHUB_ACTIONS = anterior;
+  }
   assert.match(readFileSync(join(local.dir, ".git/config"), "utf8"), /\[branch "docs\/discovery"\]/);
 });
 
